@@ -924,6 +924,54 @@ body.is-resizing {
   color: var(--success) !important;
 }
 
+.inline-qr-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.85rem 0.75rem;
+  margin: 0.65rem 0;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  text-align: center;
+}
+
+.inline-qr-frame {
+  background: #ffffff;
+  padding: 10px;
+  border-radius: 12px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.inline-qr-frame img {
+  display: block;
+  width: 188px;
+  height: 188px;
+}
+
+.inline-qr-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2rem;
+  font-size: 0.86rem;
+}
+
+.inline-qr-sub {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.broadcast-card .banner {
+  margin-top: 0;
+  margin-bottom: 0.2rem;
+  word-break: break-all;
+}
+
 .broadcast-settings {
   border-top: 1px solid var(--border);
   padding-top: 0.55rem;

@@ -131,15 +131,16 @@ flowchart LR
 
 ### 安装与启动
 
-#### macOS / Linux
-```bash
-# 1. 克隆仓库
-git clone https://github.com/boyang0830/sermon-live-translator.git
-cd sermon-live-translator
+#### macOS（全新 Mac 一行命令全自动安装，兼容 Apple Silicon 与 Intel）
+打开 **终端（Terminal）**，粘贴运行下面这一行命令即可自动完成 **Python 3.11+ 检查 + 代码拉取 + 全部依赖 + 对应芯片版 `cloudflared`（5G 穿透）+ 桌面双击启动图标** 的安装：
 
-# 2. 一键创建虚拟环境、安装依赖并启动服务
-./start.sh
+```bash
+curl -fsSL https://raw.githubusercontent.com/boyang0830/sermon-live-translator/main/install-macos.sh | bash
 ```
+
+安装完成后，以后每次只需**双击桌面上的 `Sermon Live Translator.command` 图标**（或在项目目录运行 `./start.sh`），会自动启动服务并打开 Chrome / Edge 音控台。
+
+*(也可手动克隆安装：`git clone https://github.com/boyang0830/sermon-live-translator.git && cd sermon-live-translator && ./start.sh`)*
 
 #### Windows 10 / 11（全新电脑一行命令全自动安装）
 按 **`Win + X`** 打开 **终端（PowerShell）**，粘贴运行下面这一行命令即可自动完成 **Python 3.12 + Git + 全部依赖 + `cloudflared`（5G 穿透）+ 桌面快捷方式** 的安装：

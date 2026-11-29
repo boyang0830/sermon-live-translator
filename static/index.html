@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>教会主日同声传译台 · Sermon Live Translator</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
-  <link rel="stylesheet" href="/static/styles.css?v=3" />
+  <link rel="stylesheet" href="/static/styles.css?v=4" />
 </head>
 <body>
   <header class="topbar">
@@ -110,7 +110,7 @@
       </section>
 
       <!-- Mode 2: Congregation Mobile Broadcast Card -->
-      <section class="card broadcast-card">
+      <section class="card broadcast-card" id="broadcastCard">
         <div class="card-header">
           <h2>会众手机广播 · Mode 2</h2>
           <span class="listener-pill" id="broadcastStatusBadge">🎧 0 人在线</span>
@@ -124,15 +124,32 @@
         </div>
 
         <div class="broadcast-actions">
-          <button type="button" class="btn btn-primary btn-sm" id="openQrModalBtn">
-            投屏扫码二维码
-          </button>
-          <button type="button" class="btn btn-ghost btn-sm" id="toggleTunnelBtn">
+          <button type="button" class="btn btn-primary btn-sm" id="toggleTunnelBtn">
             开启 5G 公网穿透
           </button>
           <button type="button" class="btn btn-ghost btn-sm" id="copyListenUrlBtn">
             复制链接
           </button>
+          <button type="button" class="btn btn-ghost btn-sm" id="toggleInlineQrBtn" aria-expanded="true">
+            收起二维码
+          </button>
+        </div>
+
+        <!-- Inline 5G / Broadcast Ready Notice (QR sits directly below this!) -->
+        <div class="banner info hidden" id="broadcastNotice" role="status" aria-live="polite"></div>
+
+        <!-- Inline Scannable QR Code (no popup dialog) -->
+        <div class="inline-qr-panel" id="inlineQrPanel">
+          <div class="inline-qr-frame">
+            <img id="qrCodeImg" alt="会众扫码收听实时同声传译二维码" width="188" height="188" />
+          </div>
+          <div class="inline-qr-meta">
+            <strong>扫码收听实时同声传译</strong>
+            <span class="inline-qr-sub">Scan with phone camera · 请佩戴耳机收听</span>
+            <div class="qr-pin-badge hidden" id="inlineQrPinBadge">
+              房间口令 PIN：<strong class="mono" id="inlineQrPinValue"></strong>
+            </div>
+          </div>
         </div>
 
         <details class="broadcast-settings" id="broadcastSettingsDetails">
@@ -435,38 +452,6 @@
     </div>
   </div>
 
-  <!-- Projector QR Code Modal (Mode 2 Congregation Onboarding) -->
-  <div class="qr-modal hidden" id="qrModal" role="dialog" aria-modal="true" aria-label="会众手机扫码收听二维码">
-    <div class="qr-modal-card">
-      <div class="qr-modal-header">
-        <div>
-          <h2>扫码收听实时同声传译</h2>
-          <p class="qr-modal-sub">Scan with your phone camera · Please wear headphones / 请佩戴耳机收听</p>
-        </div>
-        <button type="button" class="btn btn-sm btn-ghost" id="closeQrModalBtn">关闭 (Esc)</button>
-      </div>
-
-      <div class="qr-modal-body">
-        <div class="qr-frame">
-          <img id="qrCodeImg" alt="会众收听二维码" width="280" height="280" />
-        </div>
-        <div class="qr-meta">
-          <div class="qr-url-display mono" id="qrModalUrl"></div>
-          <div class="qr-pin-badge hidden" id="qrModalPinBadge">
-            房间口令 PIN：<strong class="mono" id="qrModalPinValue"></strong>
-          </div>
-          <div class="qr-stats-row">
-            <span class="listener-pill" id="qrModalListeners">🎧 当前 0 人在线</span>
-            <button type="button" class="btn btn-sm btn-ghost" id="qrCopyBtn">复制链接</button>
-          </div>
-          <p class="qr-tip" id="qrModalTip">
-            仅消耗音控台 1 路同传 API，所有扫码手机共享同一路实时语音与单句聚焦字幕。
-          </p>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <script type="module" src="/static/app.js?v=3"></script>
+  <script type="module" src="/static/app.js?v=4"></script>
 </body>
 </html>

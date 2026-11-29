@@ -65,12 +65,15 @@ EXMAX EX-938T 发射器顶部有两个 3.5mm 接口：**`MIC`**（麦克风电�
 - 开启 macOS **勿扰模式 / 专注模式**；
 - 打开 **系统设置 → 声音 → 提示音音量** 拉到 **0%**，防止微信或系统「叮咚」声触发误翻译或传入耳机。
 
-### 第 4 步：启动服务并在 Chrome 中配置
+### 第 4 步：在 macOS 上一键安装并启动服务
+如果是**全新 Mac 电脑**（兼容 Apple Silicon M 系列与 Intel 芯片），打开终端粘贴运行下面这一行命令即可全自动装好环境、`cloudflared`（5G 穿透）和桌面双击图标：
+
 ```bash
-cd /path/to/sermon-live-translator
-./start.sh
+curl -fsSL https://raw.githubusercontent.com/boyang0830/sermon-live-translator/main/install-macos.sh | bash
 ```
-> 首次在新电脑运行时，编辑本地 `.env` 或直接在网页右上角「模型参数、API Key 与术语/口译规则设置」中填入 `DASHSCOPE_API_KEY` / `GEMINI_API_KEY`（填入后会自动保存到本地 `.env`）。
+
+安装完成后，直接**双击桌面上的 `Sermon Live Translator.command` 图标**（或在项目目录运行 `./start.sh`），会自动启动服务并打开 Chrome / Edge。
+> 首次在新电脑运行时，在网页左下角「模型参数、API Key 与术语/口译规则设置」中填入 `DASHSCOPE_API_KEY` / `GEMINI_API_KEY`（填入后会自动保存到本地 `.env`）。
 
 用 **Chrome / Edge** 打开 `http://127.0.0.1:8765`：
 1. 翻译方向选 **`中文 → 英文`**；

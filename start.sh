@@ -43,4 +43,18 @@ echo "  Sermon Live Translator (Mode 1 Soundbooth + Mode 2 Broadcast)"
 echo "  音控台控制台 (本机):   http://127.0.0.1:${PORT}"
 echo "  会众手机收听 (局域网): http://${LAN_IP}:${PORT}/listen"
 echo "================================================================"
+
+if [ "${AUTO_OPEN:-0}" = "1" ] && command -v open >/dev/null 2>&1; then
+  (
+    sleep 2
+    if [ -d "/Applications/Google Chrome.app" ]; then
+      open -a "Google Chrome" "http://127.0.0.1:${PORT}"
+    elif [ -d "/Applications/Microsoft Edge.app" ]; then
+      open -a "Microsoft Edge" "http://127.0.0.1:${PORT}"
+    else
+      open "http://127.0.0.1:${PORT}"
+    fi
+  ) &
+fi
+
 exec .venv/bin/uvicorn server:app --host "${HOST}" --port "${PORT}"

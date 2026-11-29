@@ -97,24 +97,22 @@ const el = {
   // Mode 2 Congregation Broadcast elements
   listenerChipBtn: document.getElementById("listenerChipBtn"),
   listenerCountDisplay: document.getElementById("listenerCountDisplay"),
+  broadcastCard: document.getElementById("broadcastCard"),
   broadcastStatusBadge: document.getElementById("broadcastStatusBadge"),
   broadcastUrlType: document.getElementById("broadcastUrlType"),
   broadcastListenUrl: document.getElementById("broadcastListenUrl"),
-  openQrModalBtn: document.getElementById("openQrModalBtn"),
   toggleTunnelBtn: document.getElementById("toggleTunnelBtn"),
   copyListenUrlBtn: document.getElementById("copyListenUrlBtn"),
+  toggleInlineQrBtn: document.getElementById("toggleInlineQrBtn"),
+  broadcastNotice: document.getElementById("broadcastNotice"),
+  inlineQrPanel: document.getElementById("inlineQrPanel"),
+  qrCodeImg: document.getElementById("qrCodeImg"),
+  inlineQrPinBadge: document.getElementById("inlineQrPinBadge"),
+  inlineQrPinValue: document.getElementById("inlineQrPinValue"),
   publicUrlInput: document.getElementById("publicUrlInput"),
   roomPinInput: document.getElementById("roomPinInput"),
   saveBroadcastSettingsBtn: document.getElementById("saveBroadcastSettingsBtn"),
   broadcastSettingsHint: document.getElementById("broadcastSettingsHint"),
-  qrModal: document.getElementById("qrModal"),
-  closeQrModalBtn: document.getElementById("closeQrModalBtn"),
-  qrCodeImg: document.getElementById("qrCodeImg"),
-  qrModalUrl: document.getElementById("qrModalUrl"),
-  qrModalPinBadge: document.getElementById("qrModalPinBadge"),
-  qrModalPinValue: document.getElementById("qrModalPinValue"),
-  qrModalListeners: document.getElementById("qrModalListeners"),
-  qrCopyBtn: document.getElementById("qrCopyBtn"),
 };
 
 const state = {
@@ -129,12 +127,14 @@ const state = {
   broadcastInfo: {
     listenerCount: 0,
     effectiveListenUrl: "",
+    lastQrUrl: "",
     lanListenUrl: "",
     publicUrl: "",
     roomPin: "",
     tunnelInstalled: false,
     tunnelRunning: false,
     tunnelBusy: false,
+    qrVisible: true,
   },
   webrtcClient: null,
   activeTransport: "websocket", // "webrtc" | "websocket"
@@ -938,6 +938,41 @@ function updateListenerCountUI(count) {
   }
 }
 
+function showBroadcastNotice(msg, kind = "info") {
+  if (!el.broadcastNotice) return;
+  if (!msg) {
+    el.broadcastNotice.classList.add("hidden");
+    return;
+  }
+  el.broadcastNotice.textContent = msg;
+  el.broadcastNotice.className = `banner${kind === "info" ? " info" : ""}`;
+}
+
+function updateInlineQrDisplay(forceRefresh = false) {
+  const url = state.broadcastInfo.effectiveListenUrl || `${window.location.origin}/listen`;
+  if (el.qrCodeImg && (forceRefresh || state.broadcastInfo.lastQrUrl !== url)) {
+    state.broadcastInfo.lastQrUrl = url;
+    el.qrCodeImg.src = `/api/qrcode?url=${encodeURIComponent(url)}&t=${Date.now()}`;
+  }
+  if (el.inlineQrPinBadge && el.inlineQrPinValue) {
+    if (state.broadcastInfo.roomPin) {
+      el.inlineQrPinValue.textContent = state.broadcastInfo.roomPin;
+      el.inlineQrPinBadge.classList.remove("hidden");
+    } else {
+      el.inlineQrPinBadge.classList.add("hidden");
+    }
+  }
+}
+
+function setInlineQrVisible(visible) {
+  state.broadcastInfo.qrVisible = Boolean(visible);
+  el.inlineQrPanel?.classList.toggle("hidden", !state.broadcastInfo.qrVisible);
+  if (el.toggleInlineQrBtn) {
+    el.toggleInlineQrBtn.textContent = state.broadcastInfo.qrVisible ? "收起二维码" : "显示二维码";
+    el.toggleInlineQrBtn.setAttribute("aria-expanded", String(state.broadcastInfo.qrVisible));
+  }
+}
+
 function renderBroadcastInfo(info) {
   if (!info) return;
   state.broadcastInfo.effectiveListenUrl = info.effective_listen_url || "";
@@ -987,10 +1022,8 @@ function renderBroadcastInfo(info) {
       : "当前为免密扫码直进；如需防外部误入，可填 4–12 位数字或字母后保存。";
   }
 
-  // Keep open QR modal synced if settings changed
-  if (el.qrModal && !el.qrModal.classList.contains("hidden")) {
-    refreshQrModalContent();
-  }
+  // Always keep inline QR synced directly inside the broadcast card (no popup modal)
+  updateInlineQrDisplay(false);
 }
 
 async function refreshBroadcastStatus() {
@@ -1004,35 +1037,6 @@ async function refreshBroadcastStatus() {
   }
 }
 
-function refreshQrModalContent() {
-  const url = state.broadcastInfo.effectiveListenUrl || `${window.location.origin}/listen`;
-  if (el.qrModalUrl) {
-    el.qrModalUrl.textContent = url;
-  }
-  if (el.qrCodeImg) {
-    el.qrCodeImg.src = `/api/qrcode?url=${encodeURIComponent(url)}&t=${Date.now()}`;
-  }
-  if (el.qrModalPinBadge && el.qrModalPinValue) {
-    if (state.broadcastInfo.roomPin) {
-      el.qrModalPinValue.textContent = state.broadcastInfo.roomPin;
-      el.qrModalPinBadge.classList.remove("hidden");
-    } else {
-      el.qrModalPinBadge.classList.add("hidden");
-    }
-  }
-  updateListenerCountUI(state.broadcastInfo.listenerCount);
-}
-
-async function openQrModal() {
-  await refreshBroadcastStatus();
-  refreshQrModalContent();
-  el.qrModal?.classList.remove("hidden");
-}
-
-function closeQrModal() {
-  el.qrModal?.classList.add("hidden");
-}
-
 async function copyListenUrl(buttonEl) {
   const url = state.broadcastInfo.effectiveListenUrl || `${window.location.origin}/listen`;
   try {
@@ -1043,7 +1047,7 @@ async function copyListenUrl(buttonEl) {
       buttonEl.textContent = orig;
     }, 1800);
   } catch {
-    showBanner(`请手动复制听众收听链接：${url}`, "info");
+    showBroadcastNotice(`请手动复制听众收听链接：${url}`, "info");
   }
 }
 
@@ -1060,22 +1064,24 @@ async function togglePublicTunnel() {
     const res = await fetch(endpoint, { method: "POST" });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      showBanner(data.error || "切换 5G 公网穿透失败");
+      showBroadcastNotice(data.error || "切换 5G 公网穿透失败", "error");
       return;
     }
     hideBanner();
     state.broadcastInfo.tunnelBusy = false;
     renderBroadcastInfo(data);
+    setInlineQrVisible(true);
+    updateInlineQrDisplay(true);
     if (starting) {
-      showBanner(
+      showBroadcastNotice(
         `5G 公网穿透已就绪！请让 5G 手机重新扫码或打开：${data.effective_listen_url}`,
         "info"
       );
     } else {
-      showBanner("已关闭 5G 公网穿透，切回局域网 Wi-Fi 模式。", "info");
+      showBroadcastNotice("已关闭 5G 公网穿透，切回局域网 Wi-Fi 模式。", "info");
     }
   } catch (err) {
-    showBanner(`5G 公网穿透请求失败：${err.message}`);
+    showBroadcastNotice(`5G 公网穿透请求失败：${err.message}`, "error");
   } finally {
     state.broadcastInfo.tunnelBusy = false;
     if (el.toggleTunnelBtn) {
@@ -1098,19 +1104,21 @@ async function saveBroadcastSettings() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      showBanner(data.error || "保存广播设置失败");
+      showBroadcastNotice(data.error || "保存广播设置失败", "error");
       return;
     }
     hideBanner();
     renderBroadcastInfo(data);
-    showBanner(
+    setInlineQrVisible(true);
+    updateInlineQrDisplay(true);
+    showBroadcastNotice(
       data.room_pin
-        ? `会众广播设置已保存（口令：${data.room_pin}，已同步更新二维码）。`
-        : "会众广播设置已保存（免密扫码直进，已同步更新二维码）。",
+        ? `会众广播设置已保存（口令：${data.room_pin}，下方二维码已同步更新）。`
+        : "会众广播设置已保存（免密扫码直进，下方二维码已同步更新）。",
       "info"
     );
   } catch (err) {
-    showBanner(`保存广播设置失败：${err.message}`);
+    showBroadcastNotice(`保存广播设置失败：${err.message}`, "error");
   }
 }
 
@@ -1851,25 +1859,21 @@ async function init() {
     el.fullscreenOverlay.classList.add("hidden");
   });
 
-  // Mode 2 Congregation Broadcast controls
-  el.listenerChipBtn?.addEventListener("click", openQrModal);
-  el.openQrModalBtn?.addEventListener("click", openQrModal);
-  el.toggleTunnelBtn?.addEventListener("click", togglePublicTunnel);
-  el.closeQrModalBtn?.addEventListener("click", closeQrModal);
-  el.qrModal?.addEventListener("click", (e) => {
-    if (e.target === el.qrModal) closeQrModal();
+  // Mode 2 Congregation Broadcast controls (inline QR, no popup dialog)
+  el.listenerChipBtn?.addEventListener("click", () => {
+    setInlineQrVisible(true);
+    el.broadcastCard?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   });
+  el.toggleInlineQrBtn?.addEventListener("click", () => {
+    setInlineQrVisible(!state.broadcastInfo.qrVisible);
+  });
+  el.toggleTunnelBtn?.addEventListener("click", togglePublicTunnel);
   el.copyListenUrlBtn?.addEventListener("click", () => copyListenUrl(el.copyListenUrlBtn));
-  el.qrCopyBtn?.addEventListener("click", () => copyListenUrl(el.qrCopyBtn));
   el.saveBroadcastSettingsBtn?.addEventListener("click", saveBroadcastSettings);
 
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") {
-      if (el.qrModal && !el.qrModal.classList.contains("hidden")) {
-        closeQrModal();
-      } else if (!el.fullscreenOverlay.classList.contains("hidden")) {
-        el.fullscreenOverlay.classList.add("hidden");
-      }
+    if (e.key === "Escape" && !el.fullscreenOverlay.classList.contains("hidden")) {
+      el.fullscreenOverlay.classList.add("hidden");
     }
   });
 
