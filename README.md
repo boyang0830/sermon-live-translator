@@ -212,6 +212,9 @@ PORT=8765
 
 ## 教会音控台实战配置指南
 
+> **使用笔记本播放 YouTube / Zoom 中文视频 + 3.5mm 接 EXMAX EX-938T 无线同传发射器？**  
+> 请直接查看详细分平台教程：[YouTube / Zoom → EXMAX EX-938T 配置指南（macOS & Windows 版）](docs/YOUTUBE_ZOOM_EXMAX_SETUP.md)（含 BlackHole 2ch / VB-Cable 路由、多输出/侦听设置及故障排查）。
+
 ### 1. 音频输入（强烈推荐调音台直连）
 - 从教会主调音台的 **Aux Send / Direct Out / Monitor Out** 输出一路**仅包含讲员麦克风**的干净音频信号（不混入敬拜乐队与会众环境声），经 USB 声卡接入音控电脑。
 - 在网页「音频设置」中选择该 USB 声卡作为麦克风输入，并开启 **「调音台 / Line-Out 纯净模式」**（禁用浏览器的回声消除、降噪与自动增益，防止讲员停顿或语调起伏被误剪）。
