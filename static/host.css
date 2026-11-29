@@ -546,7 +546,8 @@ body {
 }
 
 .field textarea,
-.field input {
+.field input,
+.field select {
   width: 100%;
   padding: 0.55rem 0.7rem;
   border-radius: 9px;
@@ -555,6 +556,42 @@ body {
   color: var(--text);
   font-size: 0.86rem;
   font-family: inherit;
+}
+
+.host-scripture-card {
+  margin-bottom: 0.55rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: 10px;
+  border: 1px solid rgba(245, 158, 11, 0.42);
+  border-left: 3px solid var(--warning);
+  background: rgba(245, 158, 11, 0.1);
+}
+
+.host-scripture-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.8rem;
+  color: var(--warning);
+  margin-bottom: 0.25rem;
+}
+
+.host-ver-badge {
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 0.06rem 0.38rem;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.2);
+}
+
+.host-scripture-text {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  color: var(--text);
+  font-family: Georgia, "Times New Roman", serif;
+  white-space: pre-wrap;
 }
 
 .pin-row {

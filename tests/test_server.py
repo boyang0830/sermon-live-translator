@@ -618,3 +618,153 @@ def test_mode3_mobile_host_pwa_and_cloud_host_pin_auth(monkeypatch):
     # Logout clears session cookie
     assert client.post("/api/host/logout", headers=cloud_headers).status_code == 200
     assert client.get("/api/config", headers=cloud_headers).status_code == 403
+
+
+def test_bible_reference_parsing_chinese_and_english():
+    import bible_scripture
+
+    assert bible_scripture.parse_zh_number("一") == 1
+    assert bible_scripture.parse_zh_number("八") == 8
+    assert bible_scripture.parse_zh_number("十") == 10
+    assert bible_scripture.parse_zh_number("十三") == 13
+    assert bible_scripture.parse_zh_number("二十八") == 28
+    assert bible_scripture.parse_zh_number("一百一十九") == 119
+    assert bible_scripture.parse_zh_number("一零五") == 105
+    assert bible_scripture.parse_zh_number("16") == 16
+
+    refs_zh = bible_scripture.extract_bible_references(
+        "弟兄姊妹请翻开罗马书第八章第一节，再看诗篇第二十三篇第一到三节。"
+    )
+    assert [r.canonical for r in refs_zh] == ["Romans 8:1", "Psalms 23:1-3"]
+
+    refs_mixed = bible_scripture.extract_bible_references(
+        "我们读约翰福音3章16节，还有哥林多前书13:4-7"
+    )
+    assert [r.canonical for r in refs_mixed] == ["John 3:16", "1 Corinthians 13:4-7"]
+
+    refs_en = bible_scripture.extract_bible_references(
+        "Let us turn to Romans 8:1-2 and 1 John 4:8."
+    )
+    assert [r.canonical for r in refs_en] == ["Romans 8:1-2", "1 John 4:8"]
+
+
+def test_scripture_preload_index_and_prompt_injection():
+    import bible_scripture
+
+    sample_esv = (
+        "Romans 8\n"
+        "[1] There is therefore now no condemnation for those who are in Christ Jesus.\n"
+        "[2] For the law of the Spirit of life has set you free in Christ Jesus from the law of sin and death.\n"
+        "John 3:16 For God so loved the world, that he gave his only Son.\n"
+    )
+    resolver = bible_scripture.ScriptureResolver()
+    count = resolver.configure(version="ESV", passage_text=sample_esv)
+    assert count == 3
+
+    ref = bible_scripture.extract_bible_references("罗马书第八章第一到二节")[0]
+    card = resolver.lookup_preloaded(ref)
+    assert card is not None
+    assert card["reference"] == "Romans 8:1-2"
+    assert card["version"] == "ESV"
+    assert card["source"] == "preloaded"
+    assert "no condemnation" in card["text"]
+    assert "law of the Spirit of life" in card["text"]
+
+    si = server.build_system_instruction(
+        "gemini-3.5-live-translate-preview",
+        sermon_context="Sermon: Life in the Spirit",
+        direction="zh-en",
+        bible_version="ESV",
+        scripture_passage=sample_esv,
+    )
+    assert "SCRIPTURE QUOTATION RULE" in si
+    assert "English Standard Version (ESV)" in si
+    assert "TODAY'S AUTHORITATIVE SCRIPTURE PASSAGE" in si
+    assert "no condemnation for those who are in Christ Jesus" in si
+
+    client = TestClient(server.app)
+    cfg = client.get("/api/config").json()
+    assert cfg["default_bible_version"] == "ESV"
+    assert any(v["id"] == "ESV" for v in cfg["bible_versions"])
+    assert any(v["id"] == "NIV" for v in cfg["bible_versions"])
+
+
+def test_live_scripture_card_broadcast_late_join_and_clear():
+    server.broadcast_hub.room_pin = ""
+    server.broadcast_hub.public_url = ""
+    client = TestClient(server.app)
+
+    preloaded = (
+        "Romans 8:1 There is therefore now no condemnation for those who are in Christ Jesus.\n"
+        "Romans 8:2 For the law of the Spirit of life has set you free in Christ Jesus."
+    )
+
+    with client.websocket_connect("/ws/broadcast") as sb_ws:
+        assert sb_ws.receive_json()["type"] == "listener_count"
+        sb_ws.send_json(
+            {
+                "type": "broadcast_start",
+                "model": "qwen3.8-livetranslate-flash-realtime",
+                "direction": "zh-en",
+                "transport": "webrtc",
+                "bible_version": "ESV",
+                "scripture_passage": preloaded,
+                "scripture_auto_detect": True,
+            }
+        )
+
+        with client.websocket_connect("/ws/listen") as phone1:
+            w1 = phone1.receive_json()
+            assert w1["type"] == "welcome"
+            assert w1["active_scripture"] is None
+
+            # Pastor speaks a Chinese Bible reference -> triggers 0ms preloaded ESV card
+            sb_ws.send_json(
+                {
+                    "type": "input_transcript_replace",
+                    "turn_id": 11,
+                    "text": "请弟兄姊妹翻开罗马书第八章第一节",
+                    "stash": "",
+                }
+            )
+
+            # Both soundbooth and listener receive scripture_card
+            def wait_for_type(ws, target_type):
+                for _ in range(8):
+                    m = ws.receive_json()
+                    if m.get("type") == target_type:
+                        return m
+                raise AssertionError(f"Did not receive {target_type}")
+
+            sb_card = wait_for_type(sb_ws, "scripture_card")
+            ph_card = wait_for_type(phone1, "scripture_card")
+            assert sb_card["reference"] == "Romans 8:1"
+            assert sb_card["version"] == "ESV"
+            assert "no condemnation" in sb_card["text"]
+            assert ph_card["reference"] == "Romans 8:1"
+            assert ph_card["text"] == sb_card["text"]
+
+            # Late-joining phone gets active_scripture immediately in welcome
+            with client.websocket_connect("/ws/listen") as phone2:
+                w2 = phone2.receive_json()
+                assert w2["type"] == "welcome"
+                assert w2["active_scripture"]["reference"] == "Romans 8:1"
+                assert w2["active_scripture"]["version"] == "ESV"
+
+            # Host clears active scripture card -> broadcasts scripture_clear
+            r_clear = client.post("/api/scripture/clear")
+            assert r_clear.status_code == 200
+            assert wait_for_type(phone1, "scripture_clear")["type"] == "scripture_clear"
+            assert wait_for_type(sb_ws, "scripture_clear")["type"] == "scripture_clear"
+
+    # Proxied unauthenticated visitor cannot call scripture host endpoints
+    tunnel_headers = {"CF-Connecting-IP": "203.0.113.10", "X-Forwarded-For": "203.0.113.10"}
+    assert client.post("/api/scripture/clear", headers=tunnel_headers).status_code == 403
+    assert (
+        client.post(
+            "/api/scripture/fetch",
+            headers=tunnel_headers,
+            json={"reference": "John 3:16", "version": "ESV"},
+        ).status_code
+        == 403
+    )

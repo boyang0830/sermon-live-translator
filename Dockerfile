@@ -5,7 +5,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY server.py .
+COPY server.py bible_scripture.py ./
 COPY static ./static
 
 # Writable logs directory for non-root cloud runtimes (e.g. Hugging Face Spaces UID 1000)

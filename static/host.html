@@ -11,7 +11,7 @@
   <link rel="manifest" href="/static/host-manifest.json" />
   <link rel="apple-touch-icon" href="/static/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
-  <link rel="stylesheet" href="/static/host.css?v=1" />
+  <link rel="stylesheet" href="/static/host.css?v=2" />
 </head>
 <body>
   <div class="host-shell">
@@ -158,6 +158,13 @@
           <h2>实时译文预览</h2>
           <button type="button" class="btn-text" id="clearCaptionsBtn">清空</button>
         </div>
+        <div class="host-scripture-card hidden" id="hostScriptureCard" aria-live="polite">
+          <div class="host-scripture-head">
+            <span>📖 <strong id="hostScriptureRef">Romans 8:1</strong> <span class="host-ver-badge" id="hostScriptureVer">ESV</span></span>
+            <button type="button" class="btn-text" id="dismissHostScriptureBtn">清除经文卡</button>
+          </div>
+          <p class="host-scripture-text" id="hostScriptureText"></p>
+        </div>
         <div class="caption-feed" id="captionFeed" aria-live="polite">
           <p class="empty-tip" id="captionEmpty">
             将本手机放在桌子中间，点击上方「开始小组同声传译」，组员扫码戴耳机即可收听。
@@ -168,8 +175,22 @@
       <!-- Collapsible Small-Group Context & Room PIN Settings -->
       <section class="card">
         <details class="more-details">
-          <summary>聚会经文预热 & 听众房间口令（可选）</summary>
+          <summary>圣经译本、经文预载 & 听众口令（可选）</summary>
           <div class="details-body">
+            <div class="field">
+              <label for="bibleVersionSelect">标准英文圣经译本（诵读经文时优先直引）</label>
+              <select id="bibleVersionSelect"></select>
+            </div>
+
+            <div class="field">
+              <label for="scripturePassageInput">本次聚会核心英文经文预载（直接粘贴 ESV/NIV 经文，实现 0 延迟逐字对照）</label>
+              <textarea
+                id="scripturePassageInput"
+                rows="3"
+                placeholder="例：&#10;Romans 8:1 There is therefore now no condemnation for those who are in Christ Jesus."
+              ></textarea>
+            </div>
+
             <div class="field">
               <label for="contextInput">本次聚会经文、主题与术语（开播前填写生效）</label>
               <textarea
@@ -218,6 +239,6 @@
     </div>
   </div>
 
-  <script type="module" src="/static/host.js?v=1"></script>
+  <script type="module" src="/static/host.js?v=2"></script>
 </body>
 </html>

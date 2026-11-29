@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>教会主日同声传译台 · Sermon Live Translator</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
-  <link rel="stylesheet" href="/static/styles.css?v=4" />
+  <link rel="stylesheet" href="/static/styles.css?v=5" />
 </head>
 <body>
   <header class="topbar">
@@ -233,11 +233,47 @@
 
       <section class="card">
         <div class="card-header">
-          <h2>本周讲道预热（提升口音与专有名词识别）</h2>
+          <h2>本周讲道与圣经经文预热</h2>
         </div>
+
         <div class="field">
-          <label for="sermonContextInput">经文范围、主题与临时术语（开始前填写生效）</label>
-          <textarea id="sermonContextInput" rows="4"></textarea>
+          <label for="bibleVersionSelect">标准英文圣经译本（牧师读经时直接引用标准经文）</label>
+          <select id="bibleVersionSelect"></select>
+        </div>
+
+        <div class="field">
+          <label for="scriptureRefInput">今日主经文预载（一键拉取或直接粘贴 ESV / NIV 原文）</label>
+          <div class="input-action-row">
+            <input
+              type="text"
+              id="scriptureRefInput"
+              autocomplete="off"
+              placeholder="如：罗马书 8:1-4 或 Romans 8:1-4"
+            />
+            <button type="button" class="btn btn-sm btn-primary" id="fetchScriptureBtn">
+              拉取经文
+            </button>
+          </div>
+          <textarea
+            id="scripturePassageInput"
+            rows="4"
+            placeholder="点击「拉取经文」或直接粘贴今日 ESV/NIV 英文经文原文。开播后 Gemini 3.5 会逐字引用此经文，读经识别卡片也会零延迟优先显示此原文。"
+          ></textarea>
+          <p class="field-help" id="scriptureHelp">
+            免费支持 KJV / WEB 一键拉取；配置 <code>ESV_API_KEY</code> 可一键拉取官方 ESV，也可直接粘贴任意译本原文。
+          </p>
+        </div>
+
+        <div class="checkbox-row">
+          <input type="checkbox" id="scriptureAutoDetectCheckbox" checked />
+          <label for="scriptureAutoDetectCheckbox">
+            <strong>实时读经识别卡片</strong>（自动识别牧师提到的圣经章节，在大屏字幕与会众手机顶部弹出标准英文经文，Qwen 与 Gemini 均适用）
+          </label>
+        </div>
+
+        <div class="field">
+          <label for="sermonContextInput">主题与临时术语（开始前填写生效，支持 <code>原词=译文</code>）</label>
+          <textarea id="sermonContextInput" rows="3"></textarea>
         </div>
       </section>
 
@@ -394,6 +430,21 @@
           </div>
         </div>
 
+        <!-- Live Standard English Scripture Card (Solution 2) -->
+        <div class="scripture-card hidden" id="scriptureCard" aria-live="polite">
+          <div class="scripture-card-head">
+            <div class="scripture-card-title">
+              <span class="scripture-icon" aria-hidden="true">📖</span>
+              <strong id="scriptureCardRef">Romans 8:1</strong>
+              <span class="scripture-ver-badge" id="scriptureCardVer">ESV</span>
+            </div>
+            <button type="button" class="btn btn-sm btn-ghost scripture-close-btn" id="dismissScriptureBtn" title="关闭经文卡片（同步关闭大屏与手机端）">
+              关闭经文卡 ×
+            </button>
+          </div>
+          <p class="scripture-card-text" id="scriptureCardText"></p>
+        </div>
+
         <div class="caption-stream" id="targetStream" aria-live="polite">
           <div class="empty-state" id="targetEmptyState">
             点击左侧「开始实时翻译」，讲员发言时此处将实时滚动同传字幕，并在语音播报时自动高亮当前句子。
@@ -447,11 +498,20 @@
         <button type="button" class="btn btn-sm btn-ghost" id="exitFullscreenBtn">退出全屏 (Esc)</button>
       </div>
     </div>
+    <!-- Fullscreen Live Scripture Banner -->
+    <div class="fs-scripture-card hidden" id="fsScriptureCard" aria-live="polite">
+      <div class="fs-scripture-head">
+        <span>📖</span>
+        <strong id="fsScriptureRef">Romans 8:1</strong>
+        <span class="scripture-ver-badge" id="fsScriptureVer">ESV</span>
+      </div>
+      <p class="fs-scripture-text" id="fsScriptureText"></p>
+    </div>
     <div class="fullscreen-body" id="fullscreenCaptions" aria-live="polite">
       <p class="fs-placeholder">Waiting for live interpretation...</p>
     </div>
   </div>
 
-  <script type="module" src="/static/app.js?v=4"></script>
+  <script type="module" src="/static/app.js?v=5"></script>
 </body>
 </html>

@@ -328,6 +328,71 @@ body {
   color: var(--accent);
 }
 
+/* Live Authoritative Scripture Card */
+.scripture-card {
+  flex: 0 0 auto;
+  margin: 0.45rem 0.9rem 0;
+  padding: 0.65rem 0.85rem;
+  border-radius: 12px;
+  border: 1px solid rgba(245, 158, 11, 0.42);
+  border-left: 4px solid var(--warning);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.13), rgba(245, 158, 11, 0.04));
+  max-height: 28dvh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+[data-theme="light"] .scripture-card {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.12), rgba(254, 243, 199, 0.5));
+  border-color: rgba(217, 119, 6, 0.45);
+}
+
+.scripture-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.32rem;
+}
+
+.scripture-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.86rem;
+  color: var(--warning);
+}
+
+.scripture-ver-badge {
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 0.08rem 0.42rem;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.22);
+  color: var(--warning);
+  letter-spacing: 0.03em;
+}
+
+.scripture-close-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.9rem;
+  line-height: 1;
+  padding: 0.2rem 0.35rem;
+  cursor: pointer;
+}
+
+.scripture-card-text {
+  margin: 0;
+  font-size: 0.94rem;
+  line-height: 1.5;
+  color: var(--text);
+  font-family: Georgia, "Times New Roman", serif;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 /* Caption Viewport — Active Sentence Focus */
 .caption-viewport {
   flex: 1 1 auto;

@@ -37,6 +37,21 @@ const el = {
   muteOutputBtn: document.getElementById("muteOutputBtn"),
 
   sermonContextInput: document.getElementById("sermonContextInput"),
+  bibleVersionSelect: document.getElementById("bibleVersionSelect"),
+  scriptureRefInput: document.getElementById("scriptureRefInput"),
+  fetchScriptureBtn: document.getElementById("fetchScriptureBtn"),
+  scripturePassageInput: document.getElementById("scripturePassageInput"),
+  scriptureHelp: document.getElementById("scriptureHelp"),
+  scriptureAutoDetectCheckbox: document.getElementById("scriptureAutoDetectCheckbox"),
+  scriptureCard: document.getElementById("scriptureCard"),
+  scriptureCardRef: document.getElementById("scriptureCardRef"),
+  scriptureCardVer: document.getElementById("scriptureCardVer"),
+  scriptureCardText: document.getElementById("scriptureCardText"),
+  dismissScriptureBtn: document.getElementById("dismissScriptureBtn"),
+  fsScriptureCard: document.getElementById("fsScriptureCard"),
+  fsScriptureRef: document.getElementById("fsScriptureRef"),
+  fsScriptureVer: document.getElementById("fsScriptureVer"),
+  fsScriptureText: document.getElementById("fsScriptureText"),
   modelSelect: document.getElementById("modelSelect"),
   modelDescription: document.getElementById("modelDescription"),
 
@@ -285,6 +300,9 @@ function savePrefs() {
     qwenCustomVoiceId: el.qwenCustomVoiceInput.value.trim(),
     qwenVadMode: el.qwenVadModeSelect.value,
     sermonContext: el.sermonContextInput.value,
+    bibleVersion: el.bibleVersionSelect?.value || "ESV",
+    scripturePassage: el.scripturePassageInput?.value || "",
+    scriptureAutoDetect: el.scriptureAutoDetectCheckbox ? el.scriptureAutoDetectCheckbox.checked : true,
     rulesByDirection: state.rulesByDirection,
     glossaryByDirection: state.glossaryByDirection,
     mixerCleanMode: el.mixerCleanMode.checked,
@@ -1122,6 +1140,78 @@ async function saveBroadcastSettings() {
   }
 }
 
+function renderScriptureCard(card) {
+  if (!card || !card.text) {
+    el.scriptureCard?.classList.add("hidden");
+    el.fsScriptureCard?.classList.add("hidden");
+    return;
+  }
+  const ref = card.reference || "Scripture";
+  const ver = card.version || "ESV";
+  if (el.scriptureCardRef) el.scriptureCardRef.textContent = ref;
+  if (el.scriptureCardVer) el.scriptureCardVer.textContent = ver;
+  if (el.scriptureCardText) el.scriptureCardText.textContent = card.text;
+  el.scriptureCard?.classList.remove("hidden");
+
+  if (el.fsScriptureRef) el.fsScriptureRef.textContent = ref;
+  if (el.fsScriptureVer) el.fsScriptureVer.textContent = ver;
+  if (el.fsScriptureText) el.fsScriptureText.textContent = card.text;
+  el.fsScriptureCard?.classList.remove("hidden");
+}
+
+async function fetchPreloadScripture() {
+  const ref = (el.scriptureRefInput?.value || "").trim();
+  if (!ref) {
+    showBanner("请先输入经文引用，例如：罗马书 8:1-4 或 Romans 8:1-4", "info");
+    return;
+  }
+  const ver = el.bibleVersionSelect?.value || "ESV";
+  if (el.fetchScriptureBtn) {
+    el.fetchScriptureBtn.disabled = true;
+    el.fetchScriptureBtn.textContent = "拉取中...";
+  }
+  try {
+    const res = await fetch("/api/scripture/fetch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reference: ref, version: ver }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showBanner(data.error || "拉取经文失败");
+      return;
+    }
+    hideBanner();
+    const block = data.preload_text || `[${data.reference}] ${data.text}`;
+    const existing = (el.scripturePassageInput?.value || "").trim();
+    if (el.scripturePassageInput) {
+      el.scripturePassageInput.value = existing ? `${existing}\n${block}` : block;
+    }
+    savePrefs();
+    const note =
+      data.requested_version && data.version !== data.requested_version
+        ? `已拉取 ${data.reference}（${data.version} 免费全文；若需严格 ${data.requested_version} 可直接粘贴原文替换）。`
+        : `已成功预载 ${data.reference}（${data.version}），开播时将自动生效！`;
+    if (el.scriptureHelp) el.scriptureHelp.textContent = note;
+  } catch (err) {
+    showBanner(`拉取经文失败：${err.message}`);
+  } finally {
+    if (el.fetchScriptureBtn) {
+      el.fetchScriptureBtn.disabled = false;
+      el.fetchScriptureBtn.textContent = "拉取经文";
+    }
+  }
+}
+
+async function dismissScriptureCard() {
+  renderScriptureCard(null);
+  try {
+    await fetch("/api/scripture/clear", { method: "POST" });
+  } catch {
+    // Ignore
+  }
+}
+
 function openWebRtcBroadcastUplink(model, direction) {
   closeWebRtcBroadcastUplink(false);
   const proto = window.location.protocol === "https:" ? "wss" : "ws";
@@ -1136,6 +1226,11 @@ function openWebRtcBroadcastUplink(model, direction) {
         model,
         direction,
         transport: "webrtc",
+        bible_version: el.bibleVersionSelect?.value || "ESV",
+        scripture_passage: el.scripturePassageInput?.value || "",
+        scripture_auto_detect: el.scriptureAutoDetectCheckbox
+          ? el.scriptureAutoDetectCheckbox.checked
+          : true,
       })
     );
   };
@@ -1146,6 +1241,10 @@ function openWebRtcBroadcastUplink(model, direction) {
       const msg = JSON.parse(event.data);
       if (msg.type === "listener_count") {
         updateListenerCountUI(msg.count);
+      } else if (msg.type === "scripture_card") {
+        renderScriptureCard(msg);
+      } else if (msg.type === "scripture_clear") {
+        renderScriptureCard(null);
       }
     } catch {
       // Ignore
@@ -1373,6 +1472,11 @@ async function startSession() {
         glossary: el.glossaryInput.value,
         rules: el.rulesInput.value,
         sermon_context: el.sermonContextInput.value,
+        bible_version: el.bibleVersionSelect?.value || "ESV",
+        scripture_passage: el.scripturePassageInput?.value || "",
+        scripture_auto_detect: el.scriptureAutoDetectCheckbox
+          ? el.scriptureAutoDetectCheckbox.checked
+          : true,
         echo_target_language: el.echoTargetCheckbox.checked,
         compression_trigger_tokens: Number(el.compressionTriggerInput.value || 4500),
         compression_target_tokens: Number(el.compressionTargetInput.value || 2500),
@@ -1396,6 +1500,10 @@ async function startSession() {
 
     if (msg.type === "listener_count") {
       updateListenerCountUI(msg.count);
+    } else if (msg.type === "scripture_card") {
+      renderScriptureCard(msg);
+    } else if (msg.type === "scripture_clear") {
+      renderScriptureCard(null);
     } else if (msg.type === "audio_turn") {
       state.activeAudioTurnId = msg.turn_id;
     } else if (msg.type === "status") {
@@ -1666,6 +1774,23 @@ async function init() {
   updateModelUI();
 
   el.sermonContextInput.value = prefs.sermonContext || "";
+  if (el.bibleVersionSelect) {
+    el.bibleVersionSelect.innerHTML = "";
+    for (const v of cfg.bible_versions || []) {
+      const opt = document.createElement("option");
+      opt.value = v.id;
+      opt.textContent = v.label;
+      el.bibleVersionSelect.appendChild(opt);
+    }
+    el.bibleVersionSelect.value = prefs.bibleVersion || cfg.default_bible_version || "ESV";
+  }
+  if (el.scripturePassageInput) {
+    el.scripturePassageInput.value = prefs.scripturePassage || "";
+  }
+  if (el.scriptureAutoDetectCheckbox) {
+    el.scriptureAutoDetectCheckbox.checked =
+      prefs.scriptureAutoDetect !== undefined ? Boolean(prefs.scriptureAutoDetect) : true;
+  }
   el.mixerCleanMode.checked = Boolean(prefs.mixerCleanMode);
   el.echoTargetCheckbox.checked =
     prefs.echoTarget !== undefined ? Boolean(prefs.echoTarget) : cfg.defaults.echo_target_language;
@@ -1807,6 +1932,9 @@ async function init() {
     el.inputDeviceSelect,
     el.mixerCleanMode,
     el.sermonContextInput,
+    el.bibleVersionSelect,
+    el.scripturePassageInput,
+    el.scriptureAutoDetectCheckbox,
     el.qwenTransportSelect,
     el.qwenCustomVoiceInput,
     el.qwenVadModeSelect,
@@ -1857,6 +1985,15 @@ async function init() {
 
   el.exitFullscreenBtn.addEventListener("click", () => {
     el.fullscreenOverlay.classList.add("hidden");
+  });
+
+  el.fetchScriptureBtn?.addEventListener("click", fetchPreloadScripture);
+  el.dismissScriptureBtn?.addEventListener("click", dismissScriptureCard);
+  el.scriptureRefInput?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      fetchPreloadScripture();
+    }
   });
 
   // Mode 2 Congregation Broadcast controls (inline QR, no popup dialog)

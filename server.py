@@ -52,6 +52,14 @@ from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
+from bible_scripture import (
+    BIBLE_VERSION_MAP,
+    BIBLE_VERSIONS,
+    BibleReference,
+    ScriptureResolver,
+    extract_bible_references,
+)
+
 load_dotenv()
 
 logging.basicConfig(
@@ -638,11 +646,37 @@ def build_system_instruction(
     custom_rules: str | None = None,
     sermon_context: str | None = None,
     direction: str = "zh-en",
+    bible_version: str = "ESV",
+    scripture_passage: str | None = None,
 ) -> str:
     """Compose the full interpreter system instruction for Gemini Live models."""
     dir_spec = get_direction_spec(direction)
     rules = (custom_rules or dir_spec["default_rules"]).strip()
     sections = [rules, dir_spec["accent_guidance"]]
+
+    ver_id = (bible_version or "ESV").strip().upper()
+    ver_spec = BIBLE_VERSION_MAP.get(ver_id, BIBLE_VERSION_MAP["ESV"])
+    if direction == "zh-en":
+        sections.append(
+            f"SCRIPTURE QUOTATION RULE (CRITICAL): Whenever the speaker reads aloud or quotes Bible "
+            f"verses in Mandarin Chinese (such as the Chinese Union Version / 和合本), DO NOT translate "
+            f"literally word-for-word from Chinese. Instead, directly quote the established English wording "
+            f"of the {ver_spec['full_name']} ({ver_spec['id']}) for those verses."
+        )
+    else:
+        sections.append(
+            "SCRIPTURE QUOTATION RULE (CRITICAL): Whenever the speaker reads aloud or quotes English Bible "
+            "verses, DO NOT translate ad-hoc word-for-word. Instead, directly quote the established Chinese "
+            "Union Version (和合本) wording for those verses."
+        )
+
+    passage_clean = (scripture_passage or "").strip()
+    if passage_clean:
+        sections.append(
+            f"TODAY'S AUTHORITATIVE SCRIPTURE PASSAGE ({ver_spec['id']}) — Whenever the speaker reads or "
+            f"quotes any part of this passage, output these EXACT words verbatim instead of translating ad-hoc:\n"
+            f"{passage_clean}"
+        )
 
     if MODELS.get(model_id, {}).get("mode") == "live_agent":
         sections.append(dir_spec["live_agent_guardrail"])
@@ -865,6 +899,8 @@ _LISTENER_PUBLIC_EVENT_TYPES = frozenset(
         "interrupted",
         "session_state",
         "listener_count",
+        "scripture_card",
+        "scripture_clear",
     }
 )
 
@@ -901,6 +937,13 @@ class BroadcastHub:
 
         self._history: deque[dict[str, Any]] = deque(maxlen=30)
         self._history_by_turn: dict[int, dict[str, Any]] = {}
+
+        # Solution 1 & 2: Preloaded scripture index + live reference detector
+        self.scripture_resolver = ScriptureResolver()
+        self.scripture_auto_detect: bool = True
+        self.active_scripture: dict[str, Any] | None = None
+        self._last_scripture_emit: dict[str, float] = {}
+        self._scripture_tasks: set[asyncio.Task[None]] = set()
 
     @property
     def listener_count(self) -> int:
@@ -957,6 +1000,7 @@ class BroadcastHub:
         payload = self._session_state_payload()
         payload["type"] = "welcome"
         payload["history"] = list(self._history)
+        payload["active_scripture"] = self.active_scripture
         return payload
 
     def build_status_snapshot(
@@ -1052,6 +1096,68 @@ class BroadcastHub:
         elif ev_type in ("audio_turn", "active_turn"):
             self.active_turn_id = int(turn_id) if turn_id is not None else None
 
+    def configure_scripture(
+        self,
+        bible_version: str = "ESV",
+        scripture_passage: str = "",
+        auto_detect: bool = True,
+    ) -> int:
+        self.scripture_auto_detect = bool(auto_detect)
+        return self.scripture_resolver.configure(bible_version, scripture_passage)
+
+    async def clear_scripture(self) -> None:
+        self.active_scripture = None
+        payload = {"type": "scripture_clear"}
+        await self._broadcast_to_soundbooth_json(payload)
+        await self._broadcast_to_listeners_json(payload)
+
+    async def _resolve_and_emit_scripture(self, ref: BibleReference) -> None:
+        card = await self.scripture_resolver.resolve_for_live_card(ref)
+        if not card:
+            return
+        self.active_scripture = card
+        payload = {"type": "scripture_card", **card}
+        await self._broadcast_to_soundbooth_json(payload)
+        await self._broadcast_to_listeners_json(payload)
+
+    def _maybe_detect_scripture(self, payload: dict[str, Any]) -> None:
+        if not self.scripture_auto_detect:
+            return
+        ev_type = payload.get("type", "")
+        if ev_type not in (
+            "input_transcript",
+            "input_transcript_replace",
+            "output_transcript",
+            "output_transcript_replace",
+        ):
+            return
+        turn_id = payload.get("turn_id")
+        if turn_id is None:
+            return
+        entry = self._history_by_turn.get(int(turn_id))
+        if not entry:
+            return
+
+        # Scan both source & target accumulated text for explicit verse references (e.g. 罗马书8:1 / Romans 8:1)
+        combined = f"{entry.get('source_text', '')} {entry.get('target_text', '')}"
+        refs = extract_bible_references(combined, require_verse=True)
+        if not refs:
+            return
+
+        latest_ref = refs[-1]
+        now = time.monotonic()
+        last_ts = self._last_scripture_emit.get(latest_ref.canonical, 0.0)
+        if now - last_ts < 12.0:
+            return
+        self._last_scripture_emit[latest_ref.canonical] = now
+
+        try:
+            task = asyncio.create_task(self._resolve_and_emit_scripture(latest_ref))
+            self._scripture_tasks.add(task)
+            task.add_done_callback(self._scripture_tasks.discard)
+        except RuntimeError:
+            pass
+
     async def start_session(
         self,
         model: str,
@@ -1066,6 +1172,8 @@ class BroadcastHub:
         self.transport = transport
         self.active_turn_id = None
         self.active_source_ws = source_ws
+        self.active_scripture = None
+        self._last_scripture_emit.clear()
         self._history.clear()
         self._history_by_turn.clear()
         await self._broadcast_to_listeners_json(self._session_state_payload())
@@ -1166,6 +1274,7 @@ class BroadcastHub:
 
     async def broadcast_event(self, payload: dict[str, Any], include_soundbooth: bool = True) -> None:
         self._update_history_from_event(payload)
+        self._maybe_detect_scripture(payload)
         if include_soundbooth:
             await self._broadcast_to_soundbooth_json(payload)
         ev_type = payload.get("type", "")
@@ -2431,11 +2540,14 @@ async def api_config(request: Request) -> JSONResponse:
             "has_env_gemini_key": has_gemini_key,
             "has_env_dashscope_key": has_dashscope_key,
             "has_env_workspace_id": bool(os.getenv("DASHSCOPE_WORKSPACE_ID", "").strip()),
+            "has_env_esv_key": bool(os.getenv("ESV_API_KEY", "").strip()),
             "default_model": DEFAULT_MODEL_ID,
             "default_direction": "zh-en",
+            "default_bible_version": "ESV",
             "default_dashscope_region": default_region,
             "models": list(MODELS.values()),
             "directions": list(DIRECTIONS.values()),
+            "bible_versions": BIBLE_VERSIONS,
             "dashscope_regions": list(DASHSCOPE_REGIONS.values()),
             "qwen_voice_modes": QWEN_VOICE_MODES,
             "qwen_vad_modes": QWEN_VAD_MODES,
@@ -2515,6 +2627,14 @@ async def ws_translate(websocket: WebSocket) -> None:
                     direction = "zh-en"
 
                 save_transcript = bool(payload.get("save_transcript", True))
+                bible_version = (payload.get("bible_version") or "ESV").strip().upper()
+                scripture_passage = payload.get("scripture_passage") or ""
+                scripture_auto_detect = bool(payload.get("scripture_auto_detect", True))
+                hub.configure_scripture(
+                    bible_version=bible_version,
+                    scripture_passage=scripture_passage,
+                    auto_detect=scripture_auto_detect,
+                )
 
                 if model_spec["provider"] == "dashscope":
                     dashscope_key = (
@@ -2594,6 +2714,8 @@ async def ws_translate(websocket: WebSocket) -> None:
                         custom_rules=payload.get("rules"),
                         sermon_context=payload.get("sermon_context"),
                         direction=direction,
+                        bible_version=bible_version,
+                        scripture_passage=scripture_passage,
                     )
 
                     await hub.start_session(
@@ -2997,6 +3119,11 @@ async def ws_broadcast(websocket: WebSocket) -> None:
 
             msg_type = payload.get("type")
             if msg_type == "broadcast_start":
+                broadcast_hub.configure_scripture(
+                    bible_version=(payload.get("bible_version") or "ESV").strip().upper(),
+                    scripture_passage=payload.get("scripture_passage") or "",
+                    auto_detect=bool(payload.get("scripture_auto_detect", True)),
+                )
                 await broadcast_hub.start_session(
                     model=payload.get("model") or DEFAULT_MODEL_ID,
                     direction=payload.get("direction") or "zh-en",
@@ -3107,6 +3234,35 @@ async def api_broadcast_tunnel_stop(request: Request) -> JSONResponse:
     )
 
 
+async def api_scripture_fetch(request: Request) -> JSONResponse:
+    """Fetch English Bible passage text for 1-click preload before a sermon."""
+    if not is_authorized_host(request):
+        return JSONResponse({"error": "需要音控台本机访问或主持人口令登录"}, status_code=403)
+    try:
+        payload = await request.json()
+    except Exception:
+        return JSONResponse({"error": "无效的 JSON 请求"}, status_code=400)
+
+    ref_str = (payload.get("reference") or "").strip()
+    version = (payload.get("version") or "ESV").strip().upper()
+    if not ref_str:
+        return JSONResponse({"error": "请输入经文引用（如 罗马书 8:1-4 或 Romans 8:1-4）"}, status_code=400)
+
+    try:
+        data = await broadcast_hub.scripture_resolver.fetch_remote(ref_str, version)
+        return JSONResponse(data)
+    except Exception as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+
+
+async def api_scripture_clear(request: Request) -> JSONResponse:
+    """Clear the active live scripture card across soundbooth and all listener phones."""
+    if not is_authorized_host(request):
+        return JSONResponse({"error": "需要音控台本机访问或主持人口令登录"}, status_code=403)
+    await broadcast_hub.clear_scripture()
+    return JSONResponse({"status": "ok"})
+
+
 routes = [
     Route("/", homepage),
     Route("/host", host_page),
@@ -3121,6 +3277,8 @@ routes = [
     Route("/api/keys", api_keys, methods=["POST"]),
     Route("/api/qwen/webrtc-sdp", api_qwen_webrtc_sdp, methods=["POST"]),
     Route("/api/transcript/log", api_transcript_log, methods=["POST"]),
+    Route("/api/scripture/fetch", api_scripture_fetch, methods=["POST"]),
+    Route("/api/scripture/clear", api_scripture_clear, methods=["POST"]),
     Route("/api/broadcast/status", api_broadcast_status),
     Route("/api/broadcast/settings", api_broadcast_settings, methods=["POST"]),
     Route("/api/broadcast/tunnel/start", api_broadcast_tunnel_start, methods=["POST"]),

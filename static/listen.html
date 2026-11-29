@@ -11,7 +11,7 @@
   <link rel="manifest" href="/static/manifest.json" />
   <link rel="apple-touch-icon" href="/static/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
-  <link rel="stylesheet" href="/static/listen.css?v=4" />
+  <link rel="stylesheet" href="/static/listen.css?v=5" />
 </head>
 <body>
   <div class="listen-shell">
@@ -73,6 +73,21 @@
     <!-- Pause / Waiting Notice Banner -->
     <div class="notice-banner hidden" id="noticeBanner" role="status" aria-live="polite"></div>
 
+    <!-- Live Authoritative English Scripture Card -->
+    <section class="scripture-card hidden" id="scriptureCard" aria-live="polite">
+      <div class="scripture-card-head">
+        <div class="scripture-card-meta">
+          <span aria-hidden="true">📖</span>
+          <strong id="scriptureRef">Romans 8:1</strong>
+          <span class="scripture-ver-badge" id="scriptureVer">ESV</span>
+        </div>
+        <button type="button" class="scripture-close-btn" id="closeScriptureBtn" aria-label="关闭经文卡">
+          ✕
+        </button>
+      </div>
+      <p class="scripture-card-text" id="scriptureText"></p>
+    </section>
+
     <!-- Live Single-Sentence Focus Caption Stream -->
     <main class="caption-viewport" id="captionViewport" aria-live="polite">
       <div class="empty-placeholder" id="emptyPlaceholder">
@@ -112,6 +127,6 @@
     </footer>
   </div>
 
-  <script type="module" src="/static/listen.js?v=4"></script>
+  <script type="module" src="/static/listen.js?v=5"></script>
 </body>
 </html>

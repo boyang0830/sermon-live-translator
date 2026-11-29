@@ -41,6 +41,14 @@ const el = {
   captionEmpty: document.getElementById("captionEmpty"),
   clearCaptionsBtn: document.getElementById("clearCaptionsBtn"),
 
+  hostScriptureCard: document.getElementById("hostScriptureCard"),
+  hostScriptureRef: document.getElementById("hostScriptureRef"),
+  hostScriptureVer: document.getElementById("hostScriptureVer"),
+  hostScriptureText: document.getElementById("hostScriptureText"),
+  dismissHostScriptureBtn: document.getElementById("dismissHostScriptureBtn"),
+
+  bibleVersionSelect: document.getElementById("bibleVersionSelect"),
+  scripturePassageInput: document.getElementById("scripturePassageInput"),
   contextInput: document.getElementById("contextInput"),
   roomPinInput: document.getElementById("roomPinInput"),
   savePinBtn: document.getElementById("savePinBtn"),
@@ -98,12 +106,26 @@ function savePrefs() {
       JSON.stringify({
         direction: state.direction,
         model: el.modelSelect.value,
+        bibleVersion: el.bibleVersionSelect?.value || "ESV",
+        scripturePassage: el.scripturePassageInput?.value || "",
         context: el.contextInput.value,
       })
     );
   } catch {
     // Ignore
   }
+}
+
+function renderHostScriptureCard(card) {
+  if (!el.hostScriptureCard) return;
+  if (!card || !card.text) {
+    el.hostScriptureCard.classList.add("hidden");
+    return;
+  }
+  el.hostScriptureRef.textContent = card.reference || "";
+  el.hostScriptureVer.textContent = card.version || "ESV";
+  el.hostScriptureText.textContent = card.text || "";
+  el.hostScriptureCard.classList.remove("hidden");
 }
 
 function showAlert(msg, kind = "error") {
@@ -385,6 +407,9 @@ async function startBroadcast() {
         glossary: dirSpec?.default_glossary || "",
         rules: dirSpec?.default_rules || "",
         sermon_context: el.contextInput.value,
+        bible_version: el.bibleVersionSelect?.value || "ESV",
+        scripture_passage: el.scripturePassageInput?.value || "",
+        scripture_auto_detect: true,
         qwen_voice_mode: "clone_once",
         qwen_vad_mode: "sermon_fast",
         save_transcript: true,
@@ -435,6 +460,10 @@ async function startBroadcast() {
       }
     } else if (msg.type === "stats" && msg.stats) {
       updateCost(msg.stats);
+    } else if (msg.type === "scripture_card") {
+      renderHostScriptureCard(msg);
+    } else if (msg.type === "scripture_clear") {
+      renderHostScriptureCard(null);
     } else if (msg.type === "error") {
       showAlert(msg.message || "同传连接异常");
       if (msg.fatal) {
@@ -477,6 +506,7 @@ async function stopBroadcast(notify = true) {
   state.timerHandle = null;
   releaseWakeLock();
   player.clearQueue();
+  renderHostScriptureCard(null);
   await stopMicCapture();
 
   if (state.ws) {
@@ -592,6 +622,23 @@ async function loadAuthorizedWorkspace() {
     prefs.model && validIds.has(prefs.model) ? prefs.model : smartDefault;
 
   setDirection(prefs.direction || cfg.default_direction || "zh-en");
+  if (el.bibleVersionSelect) {
+    el.bibleVersionSelect.innerHTML = "";
+    for (const bv of cfg.bible_versions || []) {
+      const opt = document.createElement("option");
+      opt.value = bv.id;
+      opt.textContent = bv.label;
+      el.bibleVersionSelect.appendChild(opt);
+    }
+    const validBv = new Set((cfg.bible_versions || []).map((b) => b.id));
+    el.bibleVersionSelect.value =
+      prefs.bibleVersion && validBv.has(prefs.bibleVersion)
+        ? prefs.bibleVersion
+        : cfg.default_bible_version || "ESV";
+  }
+  if (el.scripturePassageInput) {
+    el.scripturePassageInput.value = prefs.scripturePassage || "";
+  }
   el.contextInput.value = prefs.context || "";
 
   await refreshBroadcastStatus();
@@ -605,6 +652,22 @@ async function init() {
   el.dirEnZhBtn.addEventListener("click", () => setDirection("en-zh"));
   el.modelSelect.addEventListener("change", savePrefs);
   el.contextInput.addEventListener("change", savePrefs);
+  if (el.bibleVersionSelect) {
+    el.bibleVersionSelect.addEventListener("change", savePrefs);
+  }
+  if (el.scripturePassageInput) {
+    el.scripturePassageInput.addEventListener("change", savePrefs);
+  }
+  if (el.dismissHostScriptureBtn) {
+    el.dismissHostScriptureBtn.addEventListener("click", async () => {
+      renderHostScriptureCard(null);
+      try {
+        await fetch("/api/scripture/clear", { method: "POST" });
+      } catch {
+        // Ignore
+      }
+    });
+  }
 
   el.startBtn.addEventListener("click", startBroadcast);
   el.pauseBtn.addEventListener("click", togglePause);

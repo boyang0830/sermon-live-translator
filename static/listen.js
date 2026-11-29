@@ -39,6 +39,7 @@ const I18N = {
     pinSubmit: "进入收听",
     pinInvalid: "房间口令不正确或已更新，请重新输入",
     audioErrorPrefix: "无法开启音频播报，请再次点击重试：",
+    dismissScriptureAria: "关闭经文卡",
   },
   en: {
     pageTitle: "Live Sermon Interpretation",
@@ -75,6 +76,7 @@ const I18N = {
     pinSubmit: "Join Live Audio",
     pinInvalid: "Incorrect or updated room PIN. Please try again.",
     audioErrorPrefix: "Unable to start audio playback, please tap again: ",
+    dismissScriptureAria: "Dismiss scripture card",
   },
 };
 
@@ -99,6 +101,12 @@ const el = {
   unlockTitle: document.getElementById("unlockTitle"),
   unlockSub: document.getElementById("unlockSub"),
   noticeBanner: document.getElementById("noticeBanner"),
+
+  scriptureCard: document.getElementById("scriptureCard"),
+  scriptureRef: document.getElementById("scriptureRef"),
+  scriptureVer: document.getElementById("scriptureVer"),
+  scriptureText: document.getElementById("scriptureText"),
+  closeScriptureBtn: document.getElementById("closeScriptureBtn"),
 
   captionViewport: document.getElementById("captionViewport"),
   emptyPlaceholder: document.getElementById("emptyPlaceholder"),
@@ -220,6 +228,9 @@ function applyUiLanguage(lang, isManual = false) {
   el.placeholderMain.textContent = t("placeholderMain");
   el.placeholderSub.textContent = t("placeholderSub");
   el.jumpLatestBtn.textContent = t("jumpLatest");
+  if (el.closeScriptureBtn) {
+    el.closeScriptureBtn.setAttribute("aria-label", t("dismissScriptureAria"));
+  }
 
   // Update existing speaking badges on rendered captions
   for (const entry of state.entriesByTurn.values()) {
@@ -267,6 +278,18 @@ function showNotice(text, kind = "warning") {
   }
   el.noticeBanner.textContent = text;
   el.noticeBanner.className = `notice-banner${kind === "info" ? " info" : ""}`;
+}
+
+function renderScriptureCard(card) {
+  if (!el.scriptureCard) return;
+  if (!card || !card.text) {
+    el.scriptureCard.classList.add("hidden");
+    return;
+  }
+  el.scriptureRef.textContent = card.reference || "";
+  el.scriptureVer.textContent = card.version || "ESV";
+  el.scriptureText.textContent = card.text || "";
+  el.scriptureCard.classList.remove("hidden");
 }
 
 function updateAudioPromptUI() {
@@ -608,6 +631,7 @@ function handleServerMessage(msg) {
     state.direction = msg.direction || "zh-en";
     maybeAutoSelectUiLanguageForDirection(state.direction);
     hydrateHistory(msg.history);
+    renderScriptureCard(msg.active_scripture || null);
     if (msg.active_turn_id) {
       state.lastServerTurnId = Number(msg.active_turn_id);
       setSpeakingTurn(state.lastServerTurnId);
@@ -624,12 +648,23 @@ function handleServerMessage(msg) {
     maybeAutoSelectUiLanguageForDirection(state.direction);
     if (!wasLive && state.live) {
       clearCaptions();
+      renderScriptureCard(null);
     }
     if (state.paused || !state.live) {
       player.clearQueue();
       setSpeakingTurn(null);
     }
     updateSessionStatusUI();
+    return;
+  }
+
+  if (msg.type === "scripture_card") {
+    renderScriptureCard(msg);
+    return;
+  }
+
+  if (msg.type === "scripture_clear") {
+    renderScriptureCard(null);
     return;
   }
 
@@ -914,6 +949,12 @@ async function init() {
     el.jumpLatestBtn.classList.add("hidden");
     scrollToBottom(true);
   });
+
+  if (el.closeScriptureBtn) {
+    el.closeScriptureBtn.addEventListener("click", () => {
+      renderScriptureCard(null);
+    });
+  }
 
   el.pinForm.addEventListener("submit", async (e) => {
     e.preventDefault();
