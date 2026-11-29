@@ -2148,6 +2148,10 @@ async def listen_page(_request: Request) -> FileResponse:
     return FileResponse(STATIC_DIR / "listen.html")
 
 
+async def favicon(_request: Request) -> FileResponse:
+    return FileResponse(STATIC_DIR / "favicon.svg", media_type="image/svg+xml")
+
+
 async def api_health(_request: Request) -> JSONResponse:
     return JSONResponse({"status": "ok"})
 
@@ -2831,6 +2835,7 @@ async def api_broadcast_tunnel_stop(request: Request) -> JSONResponse:
 routes = [
     Route("/", homepage),
     Route("/listen", listen_page),
+    Route("/favicon.ico", favicon),
     Route("/api/health", api_health),
     Route("/api/config", api_config),
     Route("/api/keys", api_keys, methods=["POST"]),
