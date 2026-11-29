@@ -1,0 +1,36 @@
+# Fly.io deployment config (run `fly launch --no-deploy` once, set secrets, then `fly deploy`)
+app = "sermon-live-translator"
+primary_region = "ord" # Chicago (US Central) - change to sin (Singapore) or sjc (San Jose) as needed
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  HOST = "0.0.0.0"
+  PORT = "8765"
+  DASHSCOPE_REGION = "cn-beijing"
+
+[http_service]
+  internal_port = 8765
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+  processes = ["app"]
+
+  [http_service.concurrency]
+    type = "connections"
+    hard_limit = 200
+    soft_limit = 150
+
+[[http_service.checks]]
+  interval = "30s"
+  timeout = "5s"
+  grace_period = "10s"
+  method = "GET"
+  path = "/api/health"
+
+[[vm]]
+  memory = "512mb"
+  cpu_kind = "shared"
+  cpus = 1

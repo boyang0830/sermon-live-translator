@@ -1,0 +1,690 @@
+import { Pcm24kPlayer } from "/static/audio-player.js?v=4";
+
+const PREFS_KEY = "sermon_mobile_host_prefs_v1";
+
+const el = {
+  statusDot: document.getElementById("statusDot"),
+  statusSubtitle: document.getElementById("statusSubtitle"),
+  headerQrBtn: document.getElementById("headerQrBtn"),
+  listenerCount: document.getElementById("listenerCount"),
+  logoutBtn: document.getElementById("logoutBtn"),
+
+  authGate: document.getElementById("authGate"),
+  authDesc: document.getElementById("authDesc"),
+  authForm: document.getElementById("authForm"),
+  hostPinInput: document.getElementById("hostPinInput"),
+  authError: document.getElementById("authError"),
+
+  alertBanner: document.getElementById("alertBanner"),
+  dirZhEnBtn: document.getElementById("dirZhEnBtn"),
+  dirEnZhBtn: document.getElementById("dirEnZhBtn"),
+  modelSelect: document.getElementById("modelSelect"),
+
+  statusText: document.getElementById("statusText"),
+  timerText: document.getElementById("timerText"),
+  costText: document.getElementById("costText"),
+  startBtn: document.getElementById("startBtn"),
+  liveActions: document.getElementById("liveActions"),
+  pauseBtn: document.getElementById("pauseBtn"),
+  stopBtn: document.getElementById("stopBtn"),
+  vuFill: document.getElementById("vuFill"),
+  vuPct: document.getElementById("vuPct"),
+  monitorAudioToggle: document.getElementById("monitorAudioToggle"),
+
+  miniQrImg: document.getElementById("miniQrImg"),
+  qrListenerBadge: document.getElementById("qrListenerBadge"),
+  listenUrlText: document.getElementById("listenUrlText"),
+  expandQrBtn: document.getElementById("expandQrBtn"),
+  shareLinkBtn: document.getElementById("shareLinkBtn"),
+
+  captionFeed: document.getElementById("captionFeed"),
+  captionEmpty: document.getElementById("captionEmpty"),
+  clearCaptionsBtn: document.getElementById("clearCaptionsBtn"),
+
+  contextInput: document.getElementById("contextInput"),
+  roomPinInput: document.getElementById("roomPinInput"),
+  savePinBtn: document.getElementById("savePinBtn"),
+  roomPinHint: document.getElementById("roomPinHint"),
+
+  qrModal: document.getElementById("qrModal"),
+  bigQrImg: document.getElementById("bigQrImg"),
+  bigQrUrl: document.getElementById("bigQrUrl"),
+  bigQrPin: document.getElementById("bigQrPin"),
+  bigQrPinVal: document.getElementById("bigQrPinVal"),
+  modalShareBtn: document.getElementById("modalShareBtn"),
+  closeQrModalBtn: document.getElementById("closeQrModalBtn"),
+};
+
+const state = {
+  isLocal: false,
+  config: null,
+  direction: "zh-en",
+  running: false,
+  paused: false,
+  ws: null,
+  captureCtx: null,
+  mediaStream: null,
+  workletNode: null,
+  wakeLock: null,
+  timerHandle: null,
+  startedAtMs: null,
+  pollHandle: null,
+
+  listenUrl: `${window.location.origin}/listen`,
+  roomPin: "",
+  activeAudioTurnId: null,
+  entriesByTurn: new Map(),
+  turnOrder: [],
+};
+
+const player = new Pcm24kPlayer({
+  lookaheadSeconds: 0.14,
+  maxBufferSeconds: 2.0,
+  enableKeepAlive: true,
+});
+
+function loadPrefs() {
+  try {
+    return JSON.parse(localStorage.getItem(PREFS_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
+
+function savePrefs() {
+  try {
+    localStorage.setItem(
+      PREFS_KEY,
+      JSON.stringify({
+        direction: state.direction,
+        model: el.modelSelect.value,
+        context: el.contextInput.value,
+      })
+    );
+  } catch {
+    // Ignore
+  }
+}
+
+function showAlert(msg, kind = "error") {
+  if (!msg) {
+    el.alertBanner.classList.add("hidden");
+    return;
+  }
+  el.alertBanner.textContent = msg;
+  el.alertBanner.className = `alert-banner${kind === "info" ? " info" : ""}`;
+}
+
+function formatClock(ms) {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const m = String(Math.floor(totalSec / 60)).padStart(2, "0");
+  const s = String(totalSec % 60).padStart(2, "0");
+  return `${m}:${s}`;
+}
+
+function setDirection(dir) {
+  if (state.running) return;
+  state.direction = dir === "en-zh" ? "en-zh" : "zh-en";
+  el.dirZhEnBtn.classList.toggle("active", state.direction === "zh-en");
+  el.dirEnZhBtn.classList.toggle("active", state.direction === "en-zh");
+  savePrefs();
+}
+
+function updateListenerCount(count) {
+  const n = Math.max(0, Number(count) || 0);
+  el.listenerCount.textContent = String(n);
+  el.qrListenerBadge.textContent = `🎧 ${n} 人在线`;
+}
+
+function updateQrDisplay(url, roomPin) {
+  state.listenUrl = url || `${window.location.origin}/listen`;
+  state.roomPin = roomPin || "";
+  const qrSrc = `/api/qrcode?url=${encodeURIComponent(state.listenUrl)}`;
+
+  el.listenUrlText.textContent = state.listenUrl;
+  el.miniQrImg.src = qrSrc;
+  el.bigQrImg.src = qrSrc;
+  el.bigQrUrl.textContent = state.listenUrl;
+
+  if (state.roomPin) {
+    el.bigQrPinVal.textContent = state.roomPin;
+    el.bigQrPin.classList.remove("hidden");
+    el.roomPinHint.textContent = `已开启听众口令：${state.roomPin}（清空后点保存可恢复免密）。`;
+  } else {
+    el.bigQrPin.classList.add("hidden");
+    el.roomPinHint.textContent = "当前免密扫码直进。";
+  }
+
+  if (document.activeElement !== el.roomPinInput) {
+    el.roomPinInput.value = state.roomPin;
+  }
+}
+
+async function refreshBroadcastStatus() {
+  try {
+    const res = await fetch("/api/broadcast/status");
+    if (!res.ok) return;
+    const data = await res.json();
+    updateListenerCount(data.listener_count);
+    if (data.effective_listen_url) {
+      updateQrDisplay(data.effective_listen_url, data.room_pin || "");
+    }
+  } catch {
+    // Ignore transient poll errors
+  }
+}
+
+function setUiState(mode, subtitle) {
+  el.statusDot.className = "status-dot";
+  if (mode === "live") {
+    el.statusDot.classList.add("live");
+    el.statusText.textContent = "广播中";
+    el.startBtn.classList.add("hidden");
+    el.liveActions.classList.remove("hidden");
+    el.pauseBtn.textContent = "暂停（唱诗/祷告）";
+    el.modelSelect.disabled = true;
+  } else if (mode === "connecting") {
+    el.statusDot.classList.add("connecting");
+    el.statusText.textContent = "连接中";
+    el.startBtn.classList.add("hidden");
+    el.liveActions.classList.remove("hidden");
+    el.modelSelect.disabled = true;
+  } else if (mode === "paused") {
+    el.statusDot.classList.add("paused");
+    el.statusText.textContent = "已暂停";
+    el.pauseBtn.textContent = "恢复翻译";
+  } else {
+    el.statusText.textContent = "待机";
+    el.startBtn.classList.remove("hidden");
+    el.liveActions.classList.add("hidden");
+    el.modelSelect.disabled = false;
+  }
+  if (subtitle) {
+    el.statusSubtitle.textContent = subtitle;
+  }
+}
+
+async function requestWakeLock() {
+  if (!("wakeLock" in navigator) || state.wakeLock) return;
+  try {
+    state.wakeLock = await navigator.wakeLock.request("screen");
+    state.wakeLock.addEventListener("release", () => {
+      state.wakeLock = null;
+    });
+  } catch {
+    // Optional
+  }
+}
+
+function releaseWakeLock() {
+  if (state.wakeLock) {
+    state.wakeLock.release().catch(() => {});
+    state.wakeLock = null;
+  }
+}
+
+function renderCaptionLine(turnId, confirmed, stash = "", append = false) {
+  const tid = Number(turnId);
+  el.captionEmpty.classList.add("hidden");
+  let entry = state.entriesByTurn.get(tid);
+  if (!entry) {
+    const node = document.createElement("div");
+    node.className = "cap-line";
+    const cSpan = document.createElement("span");
+    const sSpan = document.createElement("span");
+    sSpan.className = "cap-stash";
+    node.appendChild(cSpan);
+    node.appendChild(sSpan);
+    el.captionFeed.appendChild(node);
+    entry = { node, cSpan, sSpan, text: "", stash: "" };
+    state.entriesByTurn.set(tid, entry);
+    state.turnOrder.push(tid);
+    while (state.turnOrder.length > 40) {
+      const oldest = state.turnOrder.shift();
+      const old = state.entriesByTurn.get(oldest);
+      if (old) {
+        old.node.remove();
+        state.entriesByTurn.delete(oldest);
+      }
+    }
+    for (const [id, item] of state.entriesByTurn.entries()) {
+      item.node.classList.toggle("latest", id === tid);
+    }
+  }
+  if (append) {
+    entry.text += confirmed || "";
+    entry.stash = "";
+  } else {
+    entry.text = confirmed || "";
+    entry.stash = stash || "";
+  }
+  entry.cSpan.textContent = entry.text;
+  entry.sSpan.textContent = entry.stash;
+  el.captionFeed.scrollTop = el.captionFeed.scrollHeight;
+}
+
+function clearCaptions() {
+  state.entriesByTurn.clear();
+  state.turnOrder = [];
+  el.captionFeed.innerHTML = "";
+  el.captionFeed.appendChild(el.captionEmpty);
+  el.captionEmpty.classList.remove("hidden");
+}
+
+async function startMicCapture() {
+  // Table pickup mode: AGC + noiseSuppression boost voices sitting around a small-group table
+  // while echoCancellation=false preserves natural voice tone (host speaker is muted by default)
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: {
+      channelCount: 1,
+      echoCancellation: false,
+      noiseSuppression: true,
+      autoGainControl: true,
+    },
+    video: false,
+  });
+  state.mediaStream = stream;
+
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  const ctx = new AudioCtx();
+  if (ctx.state === "suspended") {
+    await ctx.resume();
+  }
+  await ctx.audioWorklet.addModule("/static/audio-capture-worklet.js?v=4");
+  const source = ctx.createMediaStreamSource(stream);
+  const worklet = new AudioWorkletNode(ctx, "pcm-16k-capture", {
+    processorOptions: { targetRate: 16000, chunkMs: 100 },
+  });
+  // Keep worklet clocked reliably on both iOS Safari and Android Chrome
+  const silentGain = ctx.createGain();
+  silentGain.gain.value = 0;
+  source.connect(worklet);
+  worklet.connect(silentGain);
+  silentGain.connect(ctx.destination);
+
+  worklet.port.onmessage = (event) => {
+    const { pcm, rms } = event.data || {};
+    const pct = Math.min(100, Math.round((rms || 0) * 320));
+    el.vuFill.style.width = `${pct}%`;
+    el.vuPct.textContent = `${pct}%`;
+    if (
+      state.running &&
+      !state.paused &&
+      state.ws &&
+      state.ws.readyState === WebSocket.OPEN &&
+      pcm
+    ) {
+      state.ws.send(pcm);
+    }
+  };
+
+  state.captureCtx = ctx;
+  state.workletNode = worklet;
+}
+
+async function stopMicCapture() {
+  if (state.workletNode) {
+    state.workletNode.port.onmessage = null;
+    state.workletNode.disconnect();
+    state.workletNode = null;
+  }
+  if (state.mediaStream) {
+    state.mediaStream.getTracks().forEach((t) => t.stop());
+    state.mediaStream = null;
+  }
+  if (state.captureCtx) {
+    await state.captureCtx.close().catch(() => {});
+    state.captureCtx = null;
+  }
+  el.vuFill.style.width = "0%";
+  el.vuPct.textContent = "0%";
+}
+
+async function startBroadcast() {
+  showAlert("");
+  savePrefs();
+
+  if (el.monitorAudioToggle.checked) {
+    await player.ensureReady();
+    player.setMuted(false);
+  }
+
+  try {
+    await startMicCapture();
+  } catch (err) {
+    showAlert(`无法启动手机麦克风（请确认页面使用 HTTPS 并允许麦克风权限）：${err.message}`);
+    await stopMicCapture();
+    return;
+  }
+
+  state.running = true;
+  state.paused = false;
+  state.startedAtMs = Date.now();
+  clearInterval(state.timerHandle);
+  state.timerHandle = setInterval(() => {
+    if (state.startedAtMs) {
+      el.timerText.textContent = formatClock(Date.now() - state.startedAtMs);
+    }
+  }, 1000);
+
+  setUiState("connecting", "正在连接云端实时同传引擎...");
+  requestWakeLock();
+
+  const proto = window.location.protocol === "https:" ? "wss" : "ws";
+  const ws = new WebSocket(`${proto}://${window.location.host}/ws/translate`);
+  ws.binaryType = "arraybuffer";
+  state.ws = ws;
+
+  ws.onopen = () => {
+    const dirSpec = (state.config?.directions || []).find((d) => d.id === state.direction);
+    ws.send(
+      JSON.stringify({
+        type: "start",
+        model: el.modelSelect.value,
+        direction: state.direction,
+        glossary: dirSpec?.default_glossary || "",
+        rules: dirSpec?.default_rules || "",
+        sermon_context: el.contextInput.value,
+        qwen_voice_mode: "clone_once",
+        qwen_vad_mode: "sermon_fast",
+        save_transcript: true,
+        mute_soundbooth_audio: !el.monitorAudioToggle.checked,
+      })
+    );
+  };
+
+  ws.onmessage = (event) => {
+    if (event.data instanceof ArrayBuffer) {
+      if (el.monitorAudioToggle.checked) {
+        player.enqueuePcm16(event.data, state.activeAudioTurnId, 24000);
+      }
+      return;
+    }
+    let msg;
+    try {
+      msg = JSON.parse(event.data);
+    } catch {
+      return;
+    }
+
+    if (msg.type === "listener_count") {
+      updateListenerCount(msg.count);
+    } else if (msg.type === "audio_turn") {
+      state.activeAudioTurnId = msg.turn_id;
+    } else if (msg.type === "status") {
+      if (msg.stats) updateCost(msg.stats);
+      if (msg.state === "live") {
+        showAlert("");
+        setUiState("live", "正在实时广播给扫码听众（放桌中间即可）");
+      } else if (msg.state === "paused") {
+        setUiState("paused", "已暂停收音（唱诗/祷告中）");
+      } else if (msg.state === "stopped") {
+        stopBroadcast(false);
+      }
+    } else if (msg.type === "output_transcript" && msg.turn_id !== undefined) {
+      renderCaptionLine(msg.turn_id, msg.text, "", true);
+    } else if (msg.type === "output_transcript_replace" && msg.turn_id !== undefined) {
+      renderCaptionLine(msg.turn_id, msg.text, msg.stash || "", false);
+    } else if (msg.type === "turn_complete" && msg.turn_id !== undefined) {
+      const entry = state.entriesByTurn.get(Number(msg.turn_id));
+      if (entry && entry.stash) {
+        entry.text = (entry.text + entry.stash).trim();
+        entry.stash = "";
+        entry.cSpan.textContent = entry.text;
+        entry.sSpan.textContent = "";
+      }
+    } else if (msg.type === "stats" && msg.stats) {
+      updateCost(msg.stats);
+    } else if (msg.type === "error") {
+      showAlert(msg.message || "同传连接异常");
+      if (msg.fatal) {
+        stopBroadcast(false);
+      }
+    }
+  };
+
+  ws.onclose = (ev) => {
+    if (ev.code === 4403) {
+      showAlert("主持登录已失效，请重新输入主持人口令。");
+      showAuthGate();
+    }
+    if (state.running) {
+      stopBroadcast(false);
+    }
+  };
+}
+
+function updateCost(stats) {
+  const sym = stats.currency_symbol || "¥";
+  const val = Number(stats.estimated_cost || 0);
+  el.costText.textContent = `${sym}${val.toFixed(3)}`;
+}
+
+function togglePause() {
+  if (!state.running || !state.ws || state.ws.readyState !== WebSocket.OPEN) return;
+  state.paused = !state.paused;
+  state.ws.send(JSON.stringify({ type: state.paused ? "pause" : "resume" }));
+  setUiState(
+    state.paused ? "paused" : "live",
+    state.paused ? "已暂停收音（唱诗/祷告中）" : "已恢复小组实时广播"
+  );
+}
+
+async function stopBroadcast(notify = true) {
+  state.running = false;
+  state.paused = false;
+  clearInterval(state.timerHandle);
+  state.timerHandle = null;
+  releaseWakeLock();
+  player.clearQueue();
+  await stopMicCapture();
+
+  if (state.ws) {
+    const ws = state.ws;
+    state.ws = null;
+    if (notify && ws.readyState === WebSocket.OPEN) {
+      try {
+        ws.send(JSON.stringify({ type: "stop" }));
+      } catch {
+        // Ignore
+      }
+    }
+    try {
+      ws.close();
+    } catch {
+      // Ignore
+    }
+  }
+  setUiState("idle", "已停止，随时可重新开始");
+}
+
+async function shareListenLink() {
+  const shareText = state.roomPin
+    ? `点击链接戴耳机收听实时同声传译（口令：${state.roomPin}）`
+    : "点击链接戴耳机收听实时同声传译 · Tap to listen to live interpretation";
+
+  if (navigator.share) {
+    try {
+      await navigator.share({
+        title: "实时同声传译 · Live Interpretation",
+        text: shareText,
+        url: state.listenUrl,
+      });
+      return;
+    } catch {
+      // User canceled share sheet
+      return;
+    }
+  }
+
+  try {
+    await navigator.clipboard.writeText(state.listenUrl);
+    showAlert(`已复制收听链接：${state.listenUrl}`, "info");
+  } catch {
+    showAlert(`请手动复制链接：${state.listenUrl}`, "info");
+  }
+}
+
+async function saveRoomPin() {
+  const pin = el.roomPinInput.value.trim();
+  try {
+    const res = await fetch("/api/broadcast/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ room_pin: pin }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showAlert(data.error || "保存口令失败");
+      return;
+    }
+    showAlert(pin ? `听众房间口令已更新为 ${pin}` : "已切换为免密扫码直进", "info");
+    updateQrDisplay(data.effective_listen_url, data.room_pin || "");
+  } catch (err) {
+    showAlert(`保存失败：${err.message}`);
+  }
+}
+
+function showAuthGate(errText = "") {
+  el.authGate.classList.remove("hidden");
+  if (errText) {
+    el.authError.textContent = errText;
+    el.authError.classList.remove("hidden");
+  } else {
+    el.authError.classList.add("hidden");
+  }
+  el.hostPinInput.focus();
+}
+
+function hideAuthGate() {
+  el.authGate.classList.add("hidden");
+  el.authError.classList.add("hidden");
+}
+
+async function loadAuthorizedWorkspace() {
+  hideAuthGate();
+  el.logoutBtn.classList.toggle("hidden", state.isLocal);
+
+  const res = await fetch("/api/config");
+  if (!res.ok) {
+    showAuthGate("请重新验证主持人口令");
+    return;
+  }
+  const cfg = await res.json();
+  state.config = cfg;
+
+  const prefs = loadPrefs();
+  el.modelSelect.innerHTML = "";
+  for (const m of cfg.models || []) {
+    const opt = document.createElement("option");
+    opt.value = m.id;
+    opt.textContent = m.label;
+    el.modelSelect.appendChild(opt);
+  }
+  const validIds = new Set((cfg.models || []).map((m) => m.id));
+  el.modelSelect.value =
+    prefs.model && validIds.has(prefs.model) ? prefs.model : cfg.default_model;
+
+  setDirection(prefs.direction || cfg.default_direction || "zh-en");
+  el.contextInput.value = prefs.context || "";
+
+  await refreshBroadcastStatus();
+  clearInterval(state.pollHandle);
+  state.pollHandle = setInterval(refreshBroadcastStatus, 4000);
+}
+
+async function init() {
+  // Bind events
+  el.dirZhEnBtn.addEventListener("click", () => setDirection("zh-en"));
+  el.dirEnZhBtn.addEventListener("click", () => setDirection("en-zh"));
+  el.modelSelect.addEventListener("change", savePrefs);
+  el.contextInput.addEventListener("change", savePrefs);
+
+  el.startBtn.addEventListener("click", startBroadcast);
+  el.pauseBtn.addEventListener("click", togglePause);
+  el.stopBtn.addEventListener("click", () => stopBroadcast(true));
+  el.clearCaptionsBtn.addEventListener("click", clearCaptions);
+  el.savePinBtn.addEventListener("click", saveRoomPin);
+
+  el.monitorAudioToggle.addEventListener("change", async () => {
+    const enabled = el.monitorAudioToggle.checked;
+    if (enabled) {
+      await player.ensureReady();
+      player.setMuted(false);
+    } else {
+      player.setMuted(true);
+      player.clearQueue();
+    }
+    if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+      state.ws.send(JSON.stringify({ type: "set_monitor_audio", enabled }));
+    }
+  });
+
+  const openQr = () => el.qrModal.classList.remove("hidden");
+  const closeQr = () => el.qrModal.classList.add("hidden");
+  el.headerQrBtn.addEventListener("click", openQr);
+  el.expandQrBtn.addEventListener("click", openQr);
+  el.closeQrModalBtn.addEventListener("click", closeQr);
+  el.qrModal.addEventListener("click", (e) => {
+    if (e.target === el.qrModal) closeQr();
+  });
+  el.shareLinkBtn.addEventListener("click", shareListenLink);
+  el.modalShareBtn.addEventListener("click", shareListenLink);
+
+  el.authForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const pin = el.hostPinInput.value.trim();
+    if (!pin) return;
+    try {
+      const res = await fetch("/api/host/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pin }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showAuthGate(data.error || "口令不正确");
+        return;
+      }
+      el.hostPinInput.value = "";
+      await loadAuthorizedWorkspace();
+    } catch (err) {
+      showAuthGate(`登录失败：${err.message}`);
+    }
+  });
+
+  el.logoutBtn.addEventListener("click", async () => {
+    await stopBroadcast(true);
+    await fetch("/api/host/logout", { method: "POST" }).catch(() => {});
+    showAuthGate();
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && state.running) {
+      requestWakeLock();
+    }
+  });
+
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  }
+
+  // Check cloud host authorization
+  const statusRes = await fetch("/api/host/status");
+  const status = await statusRes.json();
+  state.isLocal = Boolean(status.is_local);
+
+  if (status.authorized) {
+    await loadAuthorizedWorkspace();
+  } else {
+    if (!status.host_pin_configured) {
+      el.authDesc.textContent =
+        "云端尚未设置 HOST_PIN 环境变量。请先在部署平台（Render / Railway / Fly.io）添加 HOST_PIN 后刷新此页面。";
+    }
+    showAuthGate();
+  }
+}
+
+init().catch((err) => {
+  showAlert(`页面初始化失败：${err.message}`);
+});

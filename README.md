@@ -222,6 +222,9 @@ PORT=8765
 
 ## 教会音控台实战配置指南
 
+> **小型聚会没有电脑？用 1 部手机放桌中间 + 3–5 人扫码戴耳机收听？**  
+> 查看无电脑云端 PWA 方案：[小型聚会云端部署 + 手机免安装 PWA 指南（`/host` + `/listen`）](docs/CLOUD_MOBILE_PWA_DEPLOY.md)（支持 Render / Fly.io / Railway 一键部署与 iPhone/Android 添加到主屏幕）。
+
 > **使用笔记本播放 YouTube / Zoom 中文视频 + 3.5mm 接 EXMAX EX-938T 无线同传发射器？**  
 > 请直接查看详细分平台教程：[YouTube / Zoom → EXMAX EX-938T 配置指南（macOS & Windows 版）](docs/YOUTUBE_ZOOM_EXMAX_SETUP.md)（含 BlackHole 2ch / VB-Cable 路由、多输出/侦听设置及故障排查）。
 

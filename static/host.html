@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="同传主持" />
+  <meta name="theme-color" content="#0a0e17" />
+  <title>小组同传主持台 · Mobile Live Host</title>
+  <link rel="manifest" href="/static/host-manifest.json" />
+  <link rel="apple-touch-icon" href="/static/icon-192.png" />
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+  <link rel="stylesheet" href="/static/host.css?v=1" />
+</head>
+<body>
+  <div class="host-shell">
+    <!-- Top Header -->
+    <header class="host-header">
+      <div class="host-brand">
+        <span class="status-dot" id="statusDot" aria-hidden="true"></span>
+        <div>
+          <h1 class="host-title">小组同传主持台</h1>
+          <p class="host-sub" id="statusSubtitle">手机独立主持 · 无需电脑</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button type="button" class="listener-chip" id="headerQrBtn" title="显示听众扫码二维码">
+          🎧 <span id="listenerCount">0</span>
+        </button>
+        <button type="button" class="icon-btn hidden" id="logoutBtn" title="退出主持登录">
+          登出
+        </button>
+      </div>
+    </header>
+
+    <!-- Cloud Host PIN Login Overlay -->
+    <section class="auth-gate hidden" id="authGate" aria-label="主持人口令登录">
+      <div class="auth-card">
+        <div class="auth-icon" aria-hidden="true">🎙</div>
+        <h2>输入主持人口令</h2>
+        <p class="auth-desc" id="authDesc">
+          请输入管理员在云端设置的 <code>HOST_PIN</code> 口令，验证后即可用本手机开启小组同声传译。
+        </p>
+        <form id="authForm" class="auth-form">
+          <input
+            type="password"
+            id="hostPinInput"
+            inputmode="text"
+            autocomplete="current-password"
+            placeholder="输入主持人口令"
+            required
+          />
+          <button type="submit" class="btn-primary-lg" id="authSubmitBtn">
+            进入主持台
+          </button>
+        </form>
+        <p class="auth-error hidden" id="authError" role="alert"></p>
+        <a href="/listen" class="auth-listen-link">我只是听众 → 前往收听页 (/listen)</a>
+      </div>
+    </section>
+
+    <!-- Main Mobile Host Workspace -->
+    <main class="host-main" id="hostMain">
+      <!-- Alert Banner -->
+      <div class="alert-banner hidden" id="alertBanner" role="alert"></div>
+
+      <!-- Direction & Model Quick Switcher -->
+      <section class="card">
+        <div class="seg-group" role="radiogroup" aria-label="翻译方向">
+          <button type="button" class="seg-btn active" id="dirZhEnBtn" data-direction="zh-en">
+            中文 → 英文
+          </button>
+          <button type="button" class="seg-btn" id="dirEnZhBtn" data-direction="en-zh">
+            英文 → 中文
+          </button>
+        </div>
+
+        <div class="compact-row">
+          <label for="modelSelect">同传模型</label>
+          <select id="modelSelect"></select>
+        </div>
+      </section>
+
+      <!-- Main Broadcast Control Card -->
+      <section class="card primary-card">
+        <div class="metrics-bar">
+          <div class="metric-item">
+            <span class="metric-label">状态</span>
+            <strong id="statusText">待机</strong>
+          </div>
+          <div class="metric-item">
+            <span class="metric-label">时长</span>
+            <strong class="mono" id="timerText">00:00</strong>
+          </div>
+          <div class="metric-item">
+            <span class="metric-label">估算费用</span>
+            <strong class="mono" id="costText">¥0.000</strong>
+          </div>
+        </div>
+
+        <!-- Giant Start / Pause / Stop Buttons -->
+        <div class="action-stack">
+          <button type="button" class="btn-start" id="startBtn">
+            🎙 开始小组同声传译
+          </button>
+          <div class="live-actions hidden" id="liveActions">
+            <button type="button" class="btn-warning" id="pauseBtn">
+              暂停（唱诗/祷告）
+            </button>
+            <button type="button" class="btn-danger" id="stopBtn">
+              停止
+            </button>
+          </div>
+        </div>
+
+        <!-- Table Microphone Pickup VU Meter -->
+        <div class="vu-block">
+          <div class="vu-label-row">
+            <span>桌面收音电平（手机放桌中间）</span>
+            <span class="mono" id="vuPct">0%</span>
+          </div>
+          <div class="vu-track">
+            <div class="vu-fill" id="vuFill"></div>
+          </div>
+        </div>
+
+        <!-- Host Speaker Safety Mute Toggle -->
+        <label class="toggle-row">
+          <input type="checkbox" id="monitorAudioToggle" />
+          <span>
+            <strong>本机耳机监听</strong>（默认关闭防放桌上啸叫；仅在插耳机时勾选）
+          </span>
+        </label>
+      </section>
+
+      <!-- Table QR Code & Share Card -->
+      <section class="card qr-card">
+        <div class="qr-card-row">
+          <img id="miniQrImg" class="mini-qr" alt="听众扫码二维码" width="88" height="88" />
+          <div class="qr-card-info">
+            <div class="qr-card-title">
+              <span>听众扫码收听</span>
+              <span class="badge-live" id="qrListenerBadge">🎧 0 人在线</span>
+            </div>
+            <p class="qr-url-text mono" id="listenUrlText">加载中...</p>
+            <div class="qr-btn-row">
+              <button type="button" class="btn-sm btn-primary" id="expandQrBtn">放大二维码</button>
+              <button type="button" class="btn-sm btn-ghost" id="shareLinkBtn">分享链接</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Live Caption Preview -->
+      <section class="card captions-card">
+        <div class="card-top">
+          <h2>实时译文预览</h2>
+          <button type="button" class="btn-text" id="clearCaptionsBtn">清空</button>
+        </div>
+        <div class="caption-feed" id="captionFeed" aria-live="polite">
+          <p class="empty-tip" id="captionEmpty">
+            将本手机放在桌子中间，点击上方「开始小组同声传译」，组员扫码戴耳机即可收听。
+          </p>
+        </div>
+      </section>
+
+      <!-- Collapsible Small-Group Context & Room PIN Settings -->
+      <section class="card">
+        <details class="more-details">
+          <summary>聚会经文预热 & 听众房间口令（可选）</summary>
+          <div class="details-body">
+            <div class="field">
+              <label for="contextInput">本次聚会经文、主题与术语（开播前填写生效）</label>
+              <textarea
+                id="contextInput"
+                rows="3"
+                placeholder="例：罗马书 8 章；称义=justification；圣灵=the Holy Spirit"
+              ></textarea>
+            </div>
+
+            <div class="field">
+              <label for="roomPinInput">听众房间口令 PIN（可选，留空免密扫码直进）</label>
+              <div class="pin-row">
+                <input
+                  type="text"
+                  id="roomPinInput"
+                  inputmode="numeric"
+                  maxlength="12"
+                  placeholder="留空免密，或填 4 位数字"
+                />
+                <button type="button" class="btn-sm btn-primary" id="savePinBtn">保存</button>
+              </div>
+              <p class="help-text" id="roomPinHint">当前免密扫码直进。</p>
+            </div>
+          </div>
+        </details>
+      </section>
+    </main>
+  </div>
+
+  <!-- Full-Screen Bright QR Modal for Table Scanning -->
+  <div class="qr-modal hidden" id="qrModal" role="dialog" aria-modal="true" aria-label="听众扫码二维码">
+    <div class="qr-modal-card">
+      <h2>扫码戴耳机收听同声传译</h2>
+      <p class="qr-modal-sub">Scan with phone camera · Please wear headphones</p>
+      <div class="qr-big-frame">
+        <img id="bigQrImg" alt="听众扫码大二维码" width="260" height="260" />
+      </div>
+      <p class="qr-big-url mono" id="bigQrUrl"></p>
+      <div class="qr-big-pin hidden" id="bigQrPin">
+        房间口令 PIN：<strong class="mono" id="bigQrPinVal"></strong>
+      </div>
+      <div class="qr-modal-actions">
+        <button type="button" class="btn-sm btn-primary" id="modalShareBtn">分享给群组</button>
+        <button type="button" class="btn-sm btn-ghost" id="closeQrModalBtn">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/static/host.js?v=1"></script>
+</body>
+</html>

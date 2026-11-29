@@ -13,6 +13,8 @@ import base64
 from collections import deque
 from contextlib import asynccontextmanager
 import datetime
+import hashlib
+import hmac
 import io
 import json
 import logging
@@ -784,6 +786,9 @@ def normalize_listen_url(base_or_url: str) -> str:
     return f"{raw}/listen"
 
 
+HOST_SESSION_COOKIE = "slt_host_session"
+
+
 def is_local_admin_request(conn: Request | WebSocket) -> bool:
     """
     Return True ONLY when the request originates directly from localhost (soundbooth machine)
@@ -798,6 +803,54 @@ def is_local_admin_request(conn: Request | WebSocket) -> bool:
         if headers.get(hdr):
             return False
     return True
+
+
+def _compute_host_session_token(host_pin: str) -> str:
+    return hmac.new(
+        host_pin.encode("utf-8"),
+        b"sermon-live-translator-host-session-v1",
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def is_authorized_host(conn: Request | WebSocket) -> bool:
+    """
+    Return True if the caller is EITHER:
+      1. Direct localhost soundbooth (Mode 1/2), OR
+      2. Authenticated mobile/cloud host carrying a valid HOST_PIN session cookie or header (Mode 3).
+    """
+    if is_local_admin_request(conn):
+        return True
+    expected_pin = os.getenv("HOST_PIN", "").strip()
+    if not expected_pin:
+        return False
+
+    expected_token = _compute_host_session_token(expected_pin)
+    cookie_val = (conn.cookies.get(HOST_SESSION_COOKIE) or "").strip()
+    if cookie_val and hmac.compare_digest(cookie_val, expected_token):
+        return True
+
+    hdr_pin = (conn.headers.get("x-host-pin") or "").strip()
+    if hdr_pin and hmac.compare_digest(hdr_pin, expected_pin):
+        return True
+
+    q_pin = (conn.query_params.get("host_pin") or "").strip()
+    if q_pin and hmac.compare_digest(q_pin, expected_pin):
+        return True
+
+    return False
+
+
+def infer_public_origin(request: Request) -> str:
+    """Infer public https://host origin when deployed behind a cloud reverse proxy (Render/Fly/Railway)."""
+    fwd_host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
+    if not fwd_host:
+        return ""
+    host_only = fwd_host.split(":")[0].lower()
+    if host_only in ("127.0.0.1", "localhost", "testserver", "0.0.0.0") or host_only.startswith(("192.168.", "10.")):
+        return ""
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "https").split(",")[0].strip()
+    return f"{proto}://{fwd_host}"
 
 
 _LISTENER_PUBLIC_EVENT_TYPES = frozenset(
@@ -906,7 +959,12 @@ class BroadcastHub:
         payload["history"] = list(self._history)
         return payload
 
-    def build_status_snapshot(self, include_admin: bool = False, port: int | None = None) -> dict[str, Any]:
+    def build_status_snapshot(
+        self,
+        include_admin: bool = False,
+        port: int | None = None,
+        inferred_origin: str = "",
+    ) -> dict[str, Any]:
         dir_spec = get_direction_spec(self.direction)
         snap: dict[str, Any] = {
             "live": self.live,
@@ -923,13 +981,14 @@ class BroadcastHub:
             lan_ip = detect_lan_ip()
             lan_listen_url = f"http://{lan_ip}:{resolved_port}/listen"
             pub_listen_url = normalize_listen_url(self.public_url)
+            cloud_listen_url = normalize_listen_url(inferred_origin) if inferred_origin else ""
             snap.update(
                 {
                     "lan_ip": lan_ip,
                     "port": resolved_port,
                     "lan_listen_url": lan_listen_url,
                     "public_url": self.public_url,
-                    "effective_listen_url": pub_listen_url or lan_listen_url,
+                    "effective_listen_url": pub_listen_url or cloud_listen_url or lan_listen_url,
                     "room_pin": self.room_pin,
                     "model": self.model,
                     "transport": self.transport,
@@ -2260,8 +2319,23 @@ async def homepage(request: Request) -> Response:
     return FileResponse(STATIC_DIR / "index.html")
 
 
+async def host_page(_request: Request) -> FileResponse:
+    return FileResponse(STATIC_DIR / "host.html")
+
+
 async def listen_page(_request: Request) -> FileResponse:
     return FileResponse(STATIC_DIR / "listen.html")
+
+
+async def service_worker(_request: Request) -> FileResponse:
+    return FileResponse(
+        STATIC_DIR / "sw.js",
+        media_type="application/javascript",
+        headers={
+            "Service-Worker-Allowed": "/",
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+        },
+    )
 
 
 async def favicon(_request: Request) -> FileResponse:
@@ -2272,9 +2346,64 @@ async def api_health(_request: Request) -> JSONResponse:
     return JSONResponse({"status": "ok"})
 
 
+async def api_host_status(request: Request) -> JSONResponse:
+    is_local = is_local_admin_request(request)
+    return JSONResponse(
+        {
+            "authorized": is_authorized_host(request),
+            "is_local": is_local,
+            "host_pin_configured": bool(os.getenv("HOST_PIN", "").strip()),
+        }
+    )
+
+
+async def api_host_login(request: Request) -> JSONResponse:
+    expected_pin = os.getenv("HOST_PIN", "").strip()
+    if is_local_admin_request(request):
+        return JSONResponse({"status": "ok", "authorized": True, "is_local": True})
+    if not expected_pin:
+        return JSONResponse(
+            {
+                "error": "服务端尚未配置 HOST_PIN 主持人口令。请在云平台环境变量中设置 HOST_PIN 后再从手机主持。"
+            },
+            status_code=403,
+        )
+    try:
+        payload = await request.json()
+    except Exception:
+        return JSONResponse({"error": "无效的请求"}, status_code=400)
+
+    provided = str(payload.get("pin") or "").strip()
+    if not provided or not hmac.compare_digest(provided, expected_pin):
+        return JSONResponse({"error": "主持人口令不正确"}, status_code=401)
+
+    token = _compute_host_session_token(expected_pin)
+    is_https = (
+        request.url.scheme == "https"
+        or (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower() == "https"
+    )
+    resp = JSONResponse({"status": "ok", "authorized": True, "is_local": False})
+    resp.set_cookie(
+        key=HOST_SESSION_COOKIE,
+        value=token,
+        max_age=7 * 24 * 3600,
+        httponly=True,
+        samesite="lax",
+        secure=is_https,
+        path="/",
+    )
+    return resp
+
+
+async def api_host_logout(_request: Request) -> JSONResponse:
+    resp = JSONResponse({"status": "ok", "authorized": False})
+    resp.delete_cookie(key=HOST_SESSION_COOKIE, path="/")
+    return resp
+
+
 async def api_config(request: Request) -> JSONResponse:
-    if not is_local_admin_request(request):
-        return JSONResponse({"error": "仅限本机音控台访问"}, status_code=403)
+    if not is_authorized_host(request):
+        return JSONResponse({"error": "需要音控台本机访问或主持人口令登录"}, status_code=403)
     gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
     has_gemini_key = bool(
         gemini_key and gemini_key != "your_google_ai_studio_api_key_here"
@@ -2317,7 +2446,7 @@ async def api_config(request: Request) -> JSONResponse:
 
 
 async def ws_translate(websocket: WebSocket) -> None:
-    if not is_local_admin_request(websocket):
+    if not is_authorized_host(websocket):
         await websocket.close(code=4403)
         return
     await websocket.accept()
@@ -2355,10 +2484,17 @@ async def ws_translate(websocket: WebSocket) -> None:
 
             msg_type = payload.get("type")
 
+            if msg_type == "set_monitor_audio":
+                hub.register(websocket, wants_audio=bool(payload.get("enabled", True)))
+                continue
+
             if msg_type == "start":
                 if bridge:
                     await bridge.stop()
                     bridge = None
+
+                wants_audio = not bool(payload.get("mute_soundbooth_audio", False))
+                hub.register(websocket, wants_audio=wants_audio)
 
                 model_id = payload.get("model") or DEFAULT_MODEL_ID
                 if model_id not in MODELS:
@@ -2520,8 +2656,8 @@ async def ws_translate(websocket: WebSocket) -> None:
 
 async def api_qwen_webrtc_sdp(request: Request) -> JSONResponse:
     """Proxy WebRTC Offer/Answer SDP exchange to Alibaba Cloud Model Studio."""
-    if not is_local_admin_request(request):
-        return JSONResponse({"error": "仅限本机音控台访问"}, status_code=403)
+    if not is_authorized_host(request):
+        return JSONResponse({"error": "需要音控台本机访问或主持人口令登录"}, status_code=403)
     try:
         payload = await request.json()
     except Exception:
@@ -2730,22 +2866,29 @@ async def api_transcript_log(request: Request) -> JSONResponse:
 
 
 async def api_broadcast_status(request: Request) -> JSONResponse:
-    """Return current Mode 2 broadcast status (public fields + admin fields on localhost)."""
-    is_admin = is_local_admin_request(request)
+    """Return current Mode 2/3 broadcast status (public fields + host/admin fields when authorized)."""
+    is_host = is_authorized_host(request)
     req_port = request.url.port or int(os.getenv("PORT", "8765"))
+    inferred = infer_public_origin(request)
     return JSONResponse(
-        broadcast_hub.build_status_snapshot(include_admin=is_admin, port=req_port)
+        broadcast_hub.build_status_snapshot(
+            include_admin=is_host,
+            port=req_port,
+            inferred_origin=inferred,
+        )
     )
 
 
 async def api_broadcast_settings(request: Request) -> JSONResponse:
-    """Update Mode 2 room PIN or public tunnel URL from the local soundbooth console."""
-    if not is_local_admin_request(request):
-        return JSONResponse({"error": "仅限本机音控台访问"}, status_code=403)
+    """Update Mode 2/3 room PIN or public tunnel URL from the soundbooth or authorized mobile host."""
+    if not is_authorized_host(request):
+        return JSONResponse({"error": "需要音控台本机访问或主持人口令登录"}, status_code=403)
     try:
         payload = await request.json()
     except Exception:
         return JSONResponse({"error": "无效的 JSON 请求"}, status_code=400)
+
+    is_local = is_local_admin_request(request)
 
     if "room_pin" in payload:
         pin = str(payload.get("room_pin") or "").strip()
@@ -2755,9 +2898,10 @@ async def api_broadcast_settings(request: Request) -> JSONResponse:
                 status_code=400,
             )
         broadcast_hub.room_pin = pin
-        update_env_var("LISTENER_PIN", pin)
+        if is_local:
+            update_env_var("LISTENER_PIN", pin)
 
-    if "public_url" in payload:
+    if "public_url" in payload and is_local:
         pub = str(payload.get("public_url") or "").strip()
         if pub and not re.match(r"^https?://", pub, re.IGNORECASE):
             pub = f"https://{pub}"
@@ -2768,7 +2912,11 @@ async def api_broadcast_settings(request: Request) -> JSONResponse:
 
     req_port = request.url.port or int(os.getenv("PORT", "8765"))
     return JSONResponse(
-        broadcast_hub.build_status_snapshot(include_admin=True, port=req_port)
+        broadcast_hub.build_status_snapshot(
+            include_admin=True,
+            port=req_port,
+            inferred_origin=infer_public_origin(request),
+        )
     )
 
 
@@ -2778,7 +2926,9 @@ async def api_qrcode(request: Request) -> Response:
     if not raw_url:
         req_port = request.url.port or int(os.getenv("PORT", "8765"))
         raw_url = broadcast_hub.build_status_snapshot(
-            include_admin=True, port=req_port
+            include_admin=True,
+            port=req_port,
+            inferred_origin=infer_public_origin(request),
         )["effective_listen_url"]
 
     if not raw_url.startswith(("http://", "https://")) or len(raw_url) > 512:
@@ -2950,9 +3100,14 @@ async def api_broadcast_tunnel_stop(request: Request) -> JSONResponse:
 
 routes = [
     Route("/", homepage),
+    Route("/host", host_page),
     Route("/listen", listen_page),
+    Route("/sw.js", service_worker),
     Route("/favicon.ico", favicon),
     Route("/api/health", api_health),
+    Route("/api/host/status", api_host_status),
+    Route("/api/host/login", api_host_login, methods=["POST"]),
+    Route("/api/host/logout", api_host_logout, methods=["POST"]),
     Route("/api/config", api_config),
     Route("/api/keys", api_keys, methods=["POST"]),
     Route("/api/qwen/webrtc-sdp", api_qwen_webrtc_sdp, methods=["POST"]),
@@ -2974,7 +3129,7 @@ class NoCacheStaticMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         response = await call_next(request)
         path = request.url.path
-        if path in ("/", "/listen") or path.startswith("/static/"):
+        if path in ("/", "/host", "/listen", "/sw.js") or path.startswith("/static/"):
             response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
             response.headers["Pragma"] = "no-cache"
         return response

@@ -560,3 +560,61 @@ def test_tunnel_429_fast_fails_and_falls_back_to_localhost_run(tmp_path, monkeyp
     r_stop = client.post("/api/broadcast/tunnel/stop")
     assert r_stop.status_code == 200
     assert r_stop.json()["tunnel_running"] is False
+
+
+def test_mode3_mobile_host_pwa_and_cloud_host_pin_auth(monkeypatch):
+    monkeypatch.setenv("HOST_PIN", "church8899")
+    server.broadcast_hub.public_url = ""
+    client = TestClient(server.app, base_url="https://testserver")
+
+    # 1. /host page and PWA assets load cleanly
+    assert client.get("/host").status_code == 200
+    assert client.get("/sw.js").status_code == 200
+    for asset in (
+        "/static/host.css",
+        "/static/host.js",
+        "/static/manifest.json",
+        "/static/host-manifest.json",
+        "/static/icon-192.png",
+        "/static/icon-512.png",
+    ):
+        assert client.get(asset).status_code == 200
+
+    # 2. Simulate cloud reverse-proxy visitor (Render/Fly.io headers)
+    cloud_headers = {
+        "X-Forwarded-For": "198.51.100.22",
+        "X-Forwarded-Proto": "https",
+        "X-Forwarded-Host": "cccl-live.onrender.com",
+    }
+
+    # Unauthenticated cloud visitor cannot access /api/config
+    assert client.get("/api/host/status", headers=cloud_headers).json()["authorized"] is False
+    assert client.get("/api/config", headers=cloud_headers).status_code == 403
+
+    # Wrong HOST_PIN -> 401
+    r_bad = client.post("/api/host/login", headers=cloud_headers, json={"pin": "wrong"})
+    assert r_bad.status_code == 401
+
+    # Correct HOST_PIN -> sets HttpOnly session cookie, grants /api/config and infers cloud /listen URL
+    r_ok = client.post("/api/host/login", headers=cloud_headers, json={"pin": "church8899"})
+    assert r_ok.status_code == 200
+    assert r_ok.json()["authorized"] is True
+    assert client.get("/api/config", headers=cloud_headers).status_code == 200
+
+    status = client.get("/api/broadcast/status", headers=cloud_headers).json()
+    assert status["effective_listen_url"] == "https://cccl-live.onrender.com/listen"
+
+    # Even authenticated cloud host CANNOT overwrite cloud env keys via /api/keys or start local tunnel
+    assert (
+        client.post(
+            "/api/keys",
+            headers=cloud_headers,
+            json={"provider": "gemini", "action": "clear"},
+        ).status_code
+        == 403
+    )
+    assert client.post("/api/broadcast/tunnel/start", headers=cloud_headers).status_code == 403
+
+    # Logout clears session cookie
+    assert client.post("/api/host/logout", headers=cloud_headers).status_code == 200
+    assert client.get("/api/config", headers=cloud_headers).status_code == 403
