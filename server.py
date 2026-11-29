@@ -1115,15 +1115,23 @@ class BroadcastHub:
 
 
 _TRYCLOUDFLARE_RE = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
+_LHR_LIFE_RE = re.compile(r"https://[a-zA-Z0-9.-]+\.lhr\.life")
 
 
 class CloudflaredTunnelManager:
-    """Manages an optional one-click Cloudflare Quick Tunnel for 5G / cellular congregation access."""
+    """
+    Manages one-click 5G / cellular HTTPS+WSS public access for congregation phones:
+      1. Named Cloudflare Tunnel (when CLOUDFLARE_TUNNEL_TOKEN + PUBLIC_BASE_URL are set in .env)
+      2. Cloudflare Free Quick Tunnel (trycloudflare.com) with instant 429 fast-fail detection
+      3. Automatic fallback to built-in SSH TLS tunnel (localhost.run -> *.lhr.life) when Cloudflare
+         Quick Tunnel returns HTTP 429 rate-limit or cloudflared is unavailable
+    """
 
     def __init__(self) -> None:
         self._proc: asyncio.subprocess.Process | None = None
         self._drain_task: asyncio.Task[None] | None = None
         self.url: str = ""
+        self.provider: str = ""
         self._lock = asyncio.Lock()
 
     def find_binary(self) -> str | None:
@@ -1141,84 +1149,188 @@ class CloudflaredTunnelManager:
                 return candidate
         return None
 
+    def find_ssh_binary(self) -> str | None:
+        for candidate in (
+            shutil.which("ssh"),
+            shutil.which("ssh.exe"),
+            "/usr/bin/ssh",
+            r"C:\Windows\System32\OpenSSH\ssh.exe",
+        ):
+            if candidate and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                return candidate
+        return None
+
     def is_installed(self) -> bool:
-        return self.find_binary() is not None
+        return self.find_binary() is not None or self.find_ssh_binary() is not None
 
     def is_running(self) -> bool:
         return self._proc is not None and self._proc.returncode is None
 
-    async def start(self, port: int = 8765, timeout: float = 20.0) -> str:
+    async def _spawn_and_capture_url(
+        self,
+        cmd: list[str],
+        url_re: re.Pattern[str],
+        timeout: float,
+        provider_name: str,
+    ) -> str:
+        await self._stop_unlocked()
+
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        self._proc = proc
+        self.url = ""
+        self.provider = provider_name
+
+        found_event = asyncio.Event()
+        recent_lines: deque[str] = deque(maxlen=15)
+
+        async def drain(stream: asyncio.StreamReader | None) -> None:
+            if stream is None:
+                return
+            try:
+                while True:
+                    line_bytes = await stream.readline()
+                    if not line_bytes:
+                        break
+                    text = line_bytes.decode("utf-8", errors="ignore").strip()
+                    if text:
+                        recent_lines.append(text)
+                        match = url_re.search(text)
+                        if match and not self.url:
+                            self.url = match.group(0)
+                            found_event.set()
+            except asyncio.CancelledError:
+                return
+            except Exception:
+                return
+
+        async def drain_all() -> None:
+            await asyncio.gather(
+                drain(proc.stderr),
+                drain(proc.stdout),
+                return_exceptions=True,
+            )
+
+        self._drain_task = asyncio.create_task(drain_all())
+
+        # Race URL discovery against early process exit (e.g. Cloudflare 429 fails in <1s!)
+        url_waiter = asyncio.create_task(found_event.wait())
+        exit_waiter = asyncio.create_task(proc.wait())
+        try:
+            done, pending = await asyncio.wait(
+                {url_waiter, exit_waiter},
+                timeout=timeout,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            for t in pending:
+                t.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+
+            if self.url:
+                return self.url
+
+            # Give drain a tiny moment to flush final stderr lines on early exit
+            await asyncio.sleep(0.05)
+            detail = " | ".join(list(recent_lines)[-3:])
+            await self._stop_unlocked()
+            if exit_waiter in done:
+                raise RuntimeError(f"{provider_name} 提前退出：{detail or f'exit {proc.returncode}'}")
+            raise RuntimeError(f"{provider_name} 启动超时：{detail or '请检查网络连接'}")
+        except BaseException:
+            url_waiter.cancel()
+            exit_waiter.cancel()
+            raise
+
+    async def start(self, port: int = 8765, timeout: float = 18.0) -> str:
         async with self._lock:
             if self.is_running() and self.url:
                 broadcast_hub.public_url = self.url
                 return self.url
 
-            binary = self.find_binary()
-            if not binary:
-                raise RuntimeError(
-                    "本机未安装 cloudflared。请在终端执行 `brew install cloudflared` 后重试。"
-                )
-
-            await self._stop_unlocked()
-
-            proc = await asyncio.create_subprocess_exec(
-                binary,
-                "tunnel",
-                "--no-autoupdate",
-                "--url",
-                f"http://127.0.0.1:{port}",
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            self._proc = proc
-            self.url = ""
-
-            found_event = asyncio.Event()
-            recent_lines: deque[str] = deque(maxlen=15)
-
-            async def drain(stream: asyncio.StreamReader | None) -> None:
-                if stream is None:
-                    return
-                try:
-                    while True:
-                        line_bytes = await stream.readline()
-                        if not line_bytes:
-                            break
-                        text = line_bytes.decode("utf-8", errors="ignore").strip()
-                        if text:
-                            recent_lines.append(text)
-                            match = _TRYCLOUDFLARE_RE.search(text)
-                            if match and not self.url:
-                                self.url = match.group(0)
-                                found_event.set()
-                except asyncio.CancelledError:
-                    return
-                except Exception:
-                    return
-
-            async def drain_all() -> None:
-                await asyncio.gather(
-                    drain(proc.stderr),
-                    drain(proc.stdout),
-                    return_exceptions=True,
-                )
-
-            self._drain_task = asyncio.create_task(drain_all())
-
-            try:
-                await asyncio.wait_for(found_event.wait(), timeout=timeout)
-            except asyncio.TimeoutError:
+            # 1. Production Named Cloudflare Tunnel (permanent church domain, never 429 rate-limited)
+            cf_token = os.getenv("CLOUDFLARE_TUNNEL_TOKEN", "").strip()
+            cf_bin = self.find_binary()
+            if cf_token and cf_bin:
+                fixed_base = os.getenv("PUBLIC_BASE_URL", "").strip()
                 await self._stop_unlocked()
-                detail = " | ".join(list(recent_lines)[-3:])
-                raise RuntimeError(f"启动 Cloudflare 5G 公网隧道超时：{detail or '请检查网络连接'}")
+                proc = await asyncio.create_subprocess_exec(
+                    cf_bin,
+                    "tunnel",
+                    "--no-autoupdate",
+                    "run",
+                    "--token",
+                    cf_token,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                self._proc = proc
+                self.provider = "cloudflare-named"
+                self.url = fixed_base or broadcast_hub.public_url
+                if self.url:
+                    broadcast_hub.public_url = self.url
+                logger.info("Named Cloudflare Tunnel started (fixed URL=%s)", self.url or "(configured in dashboard)")
+                return self.url
 
-            broadcast_hub.public_url = self.url
-            logger.info("Cloudflare 5G Quick Tunnel active: %s -> http://127.0.0.1:%d", self.url, port)
-            return self.url
+            errors: list[str] = []
+
+            # 2. Primary free tunnel: Cloudflare Quick Tunnel (fast-fails immediately on HTTP 429)
+            if cf_bin:
+                try:
+                    url = await self._spawn_and_capture_url(
+                        [cf_bin, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{port}"],
+                        _TRYCLOUDFLARE_RE,
+                        timeout=timeout,
+                        provider_name="Cloudflare Quick Tunnel",
+                    )
+                    broadcast_hub.public_url = url
+                    logger.info("Cloudflare 5G Quick Tunnel active: %s -> http://127.0.0.1:%d", url, port)
+                    return url
+                except RuntimeError as exc:
+                    errors.append(str(exc))
+                    logger.warning("Cloudflare Quick Tunnel unavailable, trying fallback: %s", exc)
+
+            # 3. Automatic fallback: localhost.run SSH TLS tunnel (works natively on macOS & Windows 10/11)
+            ssh_bin = self.find_ssh_binary()
+            if ssh_bin:
+                try:
+                    url = await self._spawn_and_capture_url(
+                        [
+                            ssh_bin,
+                            "-T",
+                            "-o",
+                            "StrictHostKeyChecking=no",
+                            "-o",
+                            f"UserKnownHostsFile={os.devnull}",
+                            "-o",
+                            "ServerAliveInterval=30",
+                            "-o",
+                            "ConnectTimeout=10",
+                            "-R",
+                            f"80:127.0.0.1:{port}",
+                            "nokey@localhost.run",
+                        ],
+                        _LHR_LIFE_RE,
+                        timeout=timeout,
+                        provider_name="localhost.run 备用隧道",
+                    )
+                    broadcast_hub.public_url = url
+                    logger.info("Fallback 5G Tunnel (localhost.run) active: %s -> http://127.0.0.1:%d", url, port)
+                    return url
+                except RuntimeError as exc:
+                    errors.append(str(exc))
+                    logger.warning("Fallback localhost.run tunnel failed: %s", exc)
+
+            if not cf_bin and not ssh_bin:
+                raise RuntimeError("本机未找到 cloudflared 或 ssh，无法建立 5G 公网隧道。")
+            raise RuntimeError("；".join(errors) or "无法建立 5G 公网隧道，请稍后重试。")
 
     async def _stop_unlocked(self) -> None:
         old_url = self.url
         self.url = ""
+        self.provider = ""
         if self._proc is not None:
             proc = self._proc
             self._proc = None

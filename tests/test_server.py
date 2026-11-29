@@ -522,3 +522,41 @@ def test_cloudflared_tunnel_manager_start_and_stop(tmp_path, monkeypatch):
     stopped = r_stop.json()
     assert stopped["tunnel_running"] is False
     assert stopped["tunnel_url"] == ""
+
+
+def test_tunnel_429_fast_fails_and_falls_back_to_localhost_run(tmp_path, monkeypatch):
+    # Simulate Cloudflare Quick Tunnel immediately failing with HTTP 429
+    fake_cf = tmp_path / "cloudflared"
+    fake_cf.write_text(
+        "#!/usr/bin/env bash\n"
+        "echo 'quick tunnel provisioning failed with status 429: [10000] Tunnelstore request failed' >&2\n"
+        "exit 1\n",
+        encoding="utf-8",
+    )
+    fake_cf.chmod(0o755)
+
+    # Simulate localhost.run SSH fallback succeeding immediately
+    fake_ssh = tmp_path / "ssh"
+    fake_ssh.write_text(
+        "#!/usr/bin/env bash\n"
+        "echo 'abc123.app.lhr.life tunneled with tls termination, https://abc123.app.lhr.life'\n"
+        "sleep 30\n",
+        encoding="utf-8",
+    )
+    fake_ssh.chmod(0o755)
+
+    monkeypatch.setattr(server.tunnel_manager, "find_binary", lambda: str(fake_cf))
+    monkeypatch.setattr(server.tunnel_manager, "find_ssh_binary", lambda: str(fake_ssh))
+    monkeypatch.delenv("CLOUDFLARE_TUNNEL_TOKEN", raising=False)
+
+    client = TestClient(server.app)
+    r_start = client.post("/api/broadcast/tunnel/start")
+    assert r_start.status_code == 200
+    data = r_start.json()
+    assert data["tunnel_running"] is True
+    assert data["tunnel_url"] == "https://abc123.app.lhr.life"
+    assert data["effective_listen_url"] == "https://abc123.app.lhr.life/listen"
+
+    r_stop = client.post("/api/broadcast/tunnel/stop")
+    assert r_stop.status_code == 200
+    assert r_stop.json()["tunnel_running"] is False
