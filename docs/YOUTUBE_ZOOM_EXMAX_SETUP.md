@@ -121,18 +121,14 @@ cd /path/to/sermon-live-translator
 4. **防提示音串入**：
    - 在 `mmsys.cpl` → **「声音」** 标签页将声音方案设为 **「无声」**，并开启 Windows **勿扰模式 / 专注助手**。
 
-### 第 4 步：在 Windows 上启动服务并配置 Chrome / Edge
-在项目目录打开 **PowerShell**（首次运行需安装 Python 3.11+）：
+### 第 4 步：在 Windows 上一键安装并启动服务
+如果是**全新 Windows 电脑**（未装 Python / Git），按 `Win + X` 打开 PowerShell，运行这一行命令即可全自动装好 Python 3.12、全部依赖、`cloudflared`（5G 穿透）和桌面快捷方式：
 
 ```powershell
-# 方式 1：使用内置一键启动脚本（推荐）
-.\start.ps1
-
-# 方式 2：手动分步运行
-python -m venv .venv
-.venv\Scripts\pip install -r requirements.txt
-.venv\Scripts\uvicorn server:app --host 0.0.0.0 --port 8765
+irm https://raw.githubusercontent.com/boyang0830/sermon-live-translator/main/install-windows.ps1 | iex
 ```
+
+安装完成后，直接**双击桌面上的 `Sermon Live Translator` 图标**（或项目目录内的 `start.bat`），会自动启动服务并打开 Chrome / Edge（首次运行如弹出 Windows 防火墙提示，请点击「允许访问」）。
 
 用 **Chrome / Edge** 打开 `http://127.0.0.1:8765`：
 1. 翻译方向选 **`中文 → 英文`**；

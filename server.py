@@ -1129,9 +1129,13 @@ class CloudflaredTunnelManager:
     def find_binary(self) -> str | None:
         for candidate in (
             shutil.which("cloudflared"),
+            shutil.which("cloudflared.exe"),
             "/opt/homebrew/bin/cloudflared",
             "/usr/local/bin/cloudflared",
             str(BASE_DIR / ".venv" / "bin" / "cloudflared"),
+            str(BASE_DIR / ".venv" / "Scripts" / "cloudflared.exe"),
+            r"C:\Program Files (x86)\cloudflared\cloudflared.exe",
+            r"C:\Program Files\cloudflared\cloudflared.exe",
         ):
             if candidate and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
                 return candidate

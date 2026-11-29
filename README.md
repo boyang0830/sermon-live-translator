@@ -131,6 +131,7 @@ flowchart LR
 
 ### 安装与启动
 
+#### macOS / Linux
 ```bash
 # 1. 克隆仓库
 git clone https://github.com/boyang0830/sermon-live-translator.git
@@ -139,6 +140,15 @@ cd sermon-live-translator
 # 2. 一键创建虚拟环境、安装依赖并启动服务
 ./start.sh
 ```
+
+#### Windows 10 / 11（全新电脑一行命令全自动安装）
+按 **`Win + X`** 打开 **终端（PowerShell）**，粘贴运行下面这一行命令即可自动完成 **Python 3.12 + Git + 全部依赖 + `cloudflared`（5G 穿透）+ 桌面快捷方式** 的安装：
+
+```powershell
+irm https://raw.githubusercontent.com/boyang0830/sermon-live-translator/main/install-windows.ps1 | iex
+```
+
+安装完成后，以后每次只需**双击桌面上的 `Sermon Live Translator` 图标**（或项目目录中的 `start.bat`），会自动启动服务并打开 Chrome / Edge 音控台（首次弹窗请点击 Windows 防火墙「允许访问」以支持局域网手机扫码）。
 
 `start.sh` 会自动完成以下工作：
 1. 若 `.venv/` 不存在，自动创建 Python 虚拟环境并安装 `requirements.txt` 中的依赖；
