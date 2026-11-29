@@ -1434,22 +1434,31 @@ class TranscriptLogger:
         self.enabled = enabled
         self.path: Path | None = None
         if enabled:
-            stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-            self.path = LOGS_DIR / f"sermon_{direction}_{stamp}.txt"
-            header = (
-                f"# Sermon Live Translation Transcript\n"
-                f"# Started: {datetime.datetime.now().isoformat(timespec='seconds')}\n"
-                f"# Model: {model_id}\n"
-                f"# Direction: {direction}\n\n"
-            )
-            self.path.write_text(header, encoding="utf-8")
+            try:
+                LOGS_DIR.mkdir(parents=True, exist_ok=True)
+                stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+                self.path = LOGS_DIR / f"sermon_{direction}_{stamp}.txt"
+                header = (
+                    f"# Sermon Live Translation Transcript\n"
+                    f"# Started: {datetime.datetime.now().isoformat(timespec='seconds')}\n"
+                    f"# Model: {model_id}\n"
+                    f"# Direction: {direction}\n\n"
+                )
+                self.path.write_text(header, encoding="utf-8")
+            except OSError as exc:
+                logger.warning("Transcript file logging disabled (non-writable logs dir): %s", exc)
+                self.enabled = False
+                self.path = None
 
     def log(self, speaker: str, text: str) -> None:
         if not self.enabled or not self.path or not text.strip():
             return
         ts = datetime.datetime.now().strftime("%H:%M:%S")
-        with self.path.open("a", encoding="utf-8") as fh:
-            fh.write(f"[{ts}] {speaker}: {text.strip()}\n")
+        try:
+            with self.path.open("a", encoding="utf-8") as fh:
+                fh.write(f"[{ts}] {speaker}: {text.strip()}\n")
+        except OSError:
+            self.enabled = False
 
 
 class QwenLiveTranslationBridge:

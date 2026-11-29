@@ -18,9 +18,41 @@
 
 ---
 
-## 一、云端一键部署（三选一，推荐 Render 或 Fly.io）
+## 一、云端一键部署（推荐 Hugging Face Spaces 免费 2 核 16G）
 
-### 方案 1：Render.com 一键部署（最简单，纯网页操作，零命令行）
+### 方案 1：Hugging Face Spaces（免费 Docker 空间 · 2 核 CPU + 16 GB 内存 · 免信用卡，强烈推荐）
+1. 注册并登录 [Hugging Face](https://huggingface.co/)（完全免费，无需绑定信用卡）。
+2. 访问 https://huggingface.co/new-space 新建一个 Space：
+   - **Space name**：例如 `sermon-live`
+   - **License**：`mit`
+   - **Select the Space SDK**：选 **`Docker`** → 模板选 **`Blank`**
+   - **Space hardware**：保持默认 **`CPU basic · 2 vCPU · 16 GB · FREE`**
+   - **Visibility**：选 **Public**（Space 必须是 Public 才能免登录让组员手机直接扫码访问 `/listen`；主持台 `/host` 靠 `HOST_PIN` 密码保护，API Key 放在加密的 Secrets 里，外人绝对看不到！）
+   - 点 **Create Space**。
+3. 在新建的 Space 网页里点击 **Files → + Contribute → Create a new file**，文件名填 **`Dockerfile`**，粘贴以下 8 行代码（直接从 GitHub 拉取最新代码，无需本地 `git push`，也无需修改 `README.md` 端口）：
+   ```dockerfile
+   FROM python:3.11-slim
+   RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+   WORKDIR /app
+   RUN git clone --depth 1 https://github.com/boyang0830/sermon-live-translator.git .
+   RUN pip install --no-cache-dir -r requirements.txt && mkdir -p /app/logs && chmod -R 777 /app/logs
+   ENV HOST=0.0.0.0 PORT=7860 PYTHONUNBUFFERED=1
+   EXPOSE 7860
+   CMD ["uvicorn", "server:app", "--host", "0.0.0.0", "--port", "7860", "--proxy-headers", "--forwarded-allow-ips=*"]
+   ```
+   点击底部 **Commit new file to main**（如果 GitHub 仓库设为 Private，可改在本地终端 `git push` 到 HF Space 并在 Space 的 `README.md` 顶部加 `app_port: 8765`）。
+4. 在 HF Space 网页点击右上角 **Settings → Variables and secrets → New secret**，逐个添加：
+   - **`HOST_PIN`** = 你自己定一个主持口令（例如 `882026`）
+   - **`GEMINI_API_KEY`** = 你的 Google AI Studio Key（北美/欧洲云端推荐首选 Gemini 3.5，零跨洋卡顿）
+   - **`DASHSCOPE_API_KEY`** = 你的阿里云百炼 Key（可选）
+   - **`DASHSCOPE_WORKSPACE_ID`** = 你的百炼业务空间 ID（可选）
+5. 等待约 2 分钟顶部变成绿色 **Running**，用手机打开**直连独立域名**（**不要**用带 `huggingface.co/spaces/...` 外壳的预览页，否则 iframe 会限制麦克风和 Cookie！）：
+   - 主持手机（放桌中间）：`https://<你的HF用户名>-sermon-live.hf.space/host`
+   - 听众手机（3–5 人扫码）：`https://<你的HF用户名>-sermon-live.hf.space/listen`
+
+---
+
+### 方案 2：Render.com 一键部署（纯网页操作，零命令行）
 1. 注册并登录 [Render](https://render.com/)，关联你的 GitHub 账号。
 2. 点击 **New + → Blueprint**，选择仓库 **`boyang0830/sermon-live-translator`**（仓库根目录已自带 `render.yaml` 与 `Dockerfile`）。
 3. 在弹出的环境变量表单中填入：

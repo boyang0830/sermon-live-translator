@@ -582,8 +582,14 @@ async function loadAuthorizedWorkspace() {
     el.modelSelect.appendChild(opt);
   }
   const validIds = new Set((cfg.models || []).map((m) => m.id));
+  // Mobile /host uses WebSocket uplink: prefer Gemini 3.5 when GEMINI_API_KEY is configured
+  // (avoids cross-Pacific Qwen WS stalls when hosted in US cloud regions).
+  const smartDefault =
+    cfg.has_env_gemini_key && validIds.has("gemini-3.5-live-translate-preview")
+      ? "gemini-3.5-live-translate-preview"
+      : cfg.default_model;
   el.modelSelect.value =
-    prefs.model && validIds.has(prefs.model) ? prefs.model : cfg.default_model;
+    prefs.model && validIds.has(prefs.model) ? prefs.model : smartDefault;
 
   setDirection(prefs.direction || cfg.default_direction || "zh-en");
   el.contextInput.value = prefs.context || "";
