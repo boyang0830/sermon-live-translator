@@ -50,6 +50,7 @@ const el = {
   bibleVersionSelect: document.getElementById("bibleVersionSelect"),
   scriptureRefInput: document.getElementById("scriptureRefInput"),
   fetchScriptureBtn: document.getElementById("fetchScriptureBtn"),
+  clearScriptureBtn: document.getElementById("clearScriptureBtn"),
   scripturePassageInput: document.getElementById("scripturePassageInput"),
   scriptureHelp: document.getElementById("scriptureHelp"),
   scriptureAutoDetectCheckbox: document.getElementById("scriptureAutoDetectCheckbox"),
@@ -1169,10 +1170,54 @@ function renderScriptureCard(card) {
   el.fsScriptureCard?.classList.remove("hidden");
 }
 
+function mergePreloadScripture(existingText, incomingBlock) {
+  const keyOf = (line) => {
+    const trimmed = line.trim();
+    const m = trimmed.match(/^\[\s*([^\]]+?)\s*\]/);
+    if (m) {
+      return `ref:${m[1].trim().toLowerCase().replace(/\s+/g, " ")}`;
+    }
+    return `raw:${trimmed.toLowerCase().replace(/\s+/g, " ")}`;
+  };
+
+  const lines = [];
+  const indexByKey = new Map();
+
+  for (const raw of (existingText || "").split(/\r?\n/)) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const k = keyOf(trimmed);
+    if (indexByKey.has(k)) {
+      lines[indexByKey.get(k)] = trimmed;
+    } else {
+      indexByKey.set(k, lines.length);
+      lines.push(trimmed);
+    }
+  }
+
+  let addedCount = 0;
+  let updatedCount = 0;
+  for (const raw of (incomingBlock || "").split(/\r?\n/)) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const k = keyOf(trimmed);
+    if (indexByKey.has(k)) {
+      lines[indexByKey.get(k)] = trimmed;
+      updatedCount += 1;
+    } else {
+      indexByKey.set(k, lines.length);
+      lines.push(trimmed);
+      addedCount += 1;
+    }
+  }
+
+  return { mergedText: lines.join("\n"), addedCount, updatedCount };
+}
+
 async function fetchPreloadScripture() {
   const ref = (el.scriptureRefInput?.value || "").trim();
   if (!ref) {
-    showBanner("请先输入经文引用，例如：罗马书 8:1-4 或 Romans 8:1-4", "info");
+    showBanner("请先输入经文引用（支持多段，用逗号/分号分隔），如：罗马书 8:1-2，约翰福音 3:16", "info");
     return;
   }
   const ver = el.bibleVersionSelect?.value || "ESV";
@@ -1198,8 +1243,9 @@ async function fetchPreloadScripture() {
     hideBanner();
     const block = data.preload_text || `[${data.reference}] ${data.text}`;
     const existing = (el.scripturePassageInput?.value || "").trim();
+    const { mergedText, addedCount, updatedCount } = mergePreloadScripture(existing, block);
     if (el.scripturePassageInput) {
-      el.scripturePassageInput.value = existing ? `${existing}\n${block}` : block;
+      el.scripturePassageInput.value = mergedText;
     }
     savePrefs();
     const sourceLabel =
@@ -1208,10 +1254,20 @@ async function fetchPreloadScripture() {
         : data.source === "esv_api"
           ? "Crossway 官方正版"
           : "免费公版库";
+    const diffDesc =
+      addedCount > 0 && updatedCount > 0
+        ? `新增 ${addedCount} 节、去重更新 ${updatedCount} 节`
+        : addedCount > 0
+          ? `新增 ${addedCount} 节`
+          : `已在框内，已原地去重更新 ${updatedCount} 节（无重复）`;
+    const failedSuffix =
+      Array.isArray(data.failed) && data.failed.length > 0
+        ? `；部分未找到：${data.failed.join("；")}`
+        : "";
     const note =
       data.requested_version && data.version !== data.requested_version
-        ? `已拉取 ${data.reference}（当前 ${data.requested_version} 未配置官方 Key，已自动降级为 ${data.version}；也可直接粘贴原文替换）。`
-        : `已从 ${sourceLabel} 预载 ${data.reference}（${data.version}），开播时将自动生效！`;
+        ? `已拉取 ${data.reference}（${data.requested_version} 未配置官方 Key，已降级为 ${data.version}，${diffDesc}${failedSuffix}）。`
+        : `已从 ${sourceLabel} 预载 ${data.reference}（${data.version}，${diffDesc}${failedSuffix}）。`;
     if (el.scriptureHelp) el.scriptureHelp.textContent = note;
   } catch (err) {
     showBanner(`拉取经文失败：${err.message}`);
@@ -2023,6 +2079,14 @@ async function init() {
   });
 
   el.fetchScriptureBtn?.addEventListener("click", fetchPreloadScripture);
+  el.clearScriptureBtn?.addEventListener("click", () => {
+    if (el.scripturePassageInput) el.scripturePassageInput.value = "";
+    savePrefs();
+    if (el.scriptureHelp) {
+      el.scriptureHelp.textContent =
+        "已清空预载经文。可输入多段章节（用逗号或分号分隔）重新拉取，或直接粘贴原文。";
+    }
+  });
   el.dismissScriptureBtn?.addEventListener("click", dismissScriptureCard);
   el.scriptureRefInput?.addEventListener("keydown", (e) => {
     if (e.key === "Enter") {

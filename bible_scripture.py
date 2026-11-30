@@ -314,6 +314,8 @@ def extract_bible_references(text: str, require_verse: bool = False) -> list[Bib
             seen.add(ref.canonical)
             found.append(ref)
 
+    matches_with_pos: list[tuple[int, str, int | None, int | None, int | None]] = []
+
     for m in _ZH_REF_RE.finditer(text):
         if m.group("ch1"):
             ch = parse_zh_number(m.group("ch1"))
@@ -323,7 +325,7 @@ def extract_bible_references(text: str, require_verse: bool = False) -> list[Bib
             ch = parse_zh_number(m.group("ch2"))
             v1 = parse_zh_number(m.group("v3"))
             v2 = parse_zh_number(m.group("v4"))
-        _add(m.group("book"), ch, v1, v2)
+        matches_with_pos.append((m.start(), m.group("book"), ch, v1, v2))
 
     for m in _EN_REF_RE.finditer(text):
         if m.group("ch1"):
@@ -334,9 +336,51 @@ def extract_bible_references(text: str, require_verse: bool = False) -> list[Bib
             ch = parse_zh_number(m.group("ch2"))
             v1 = parse_zh_number(m.group("v3"))
             v2 = parse_zh_number(m.group("v4"))
-        _add(m.group("book"), ch, v1, v2)
+        matches_with_pos.append((m.start(), m.group("book"), ch, v1, v2))
+
+    # Preserve original left-to-right order across mixed Chinese + English references
+    matches_with_pos.sort(key=lambda item: item[0])
+    for _, book_raw, ch, v1, v2 in matches_with_pos:
+        _add(book_raw, ch, v1, v2)
 
     return found
+
+
+def parse_batch_references(text: str, max_refs: int = 12) -> list[BibleReference]:
+    """
+    Parse one or multiple Bible references from user input separated by commas, semicolons,
+    newlines, or spaces — e.g. '罗马书 8:1-2，约翰福音 3:16；Psalm 23:1-3' or 'Romans 8; John 3:16'.
+    Preserves input order and deduplicates overlapping identical references.
+    """
+    if not text or not text.strip():
+        return []
+
+    chapter_only_re = re.compile(
+        rf"^\s*(?P<book>{_EN_BOOK_PAT})\.?\s+(?P<ch>\d{{1,3}})\s*$",
+        re.IGNORECASE,
+    )
+    segments = [seg.strip() for seg in re.split(r"[;；,，、\n|/]+", text) if seg.strip()]
+    collected: list[BibleReference] = []
+    seen: set[str] = set()
+
+    for seg in segments:
+        refs = extract_bible_references(seg, require_verse=False)
+        if not refs:
+            m_ch = chapter_only_re.match(seg)
+            if m_ch:
+                book = _ALIAS_TO_BOOK.get(m_ch.group("book").strip().lower())
+                ch = int(m_ch.group("ch"))
+                if book and 1 <= ch <= 150:
+                    refs = [BibleReference(book=book, chapter=ch)]
+        for ref in refs:
+            key = ref.query_ref.lower()
+            if key not in seen:
+                seen.add(key)
+                collected.append(ref)
+                if len(collected) >= max_refs:
+                    return collected
+
+    return collected
 
 
 def index_preloaded_scripture(passage_text: str) -> dict[tuple[str, int, int], str]:
@@ -758,6 +802,77 @@ class ScriptureResolver:
         }
         self._cache[cache_key] = result
         return result
+
+    async def fetch_many_remote(self, ref_str: str, version: str | None = None) -> dict[str, Any]:
+        """
+        Fetch one or multiple Bible passages in a single call (different books/chapters supported)
+        and deduplicate any overlapping verse lines in order.
+        """
+        import asyncio
+
+        refs = parse_batch_references(ref_str)
+        if len(refs) <= 1:
+            single_query = refs[0].query_ref if refs else ref_str.strip()
+            data = await self.fetch_remote(single_query, version)
+            return {
+                **data,
+                "references": [data["reference"]],
+                "count": 1,
+                "failed": [],
+            }
+
+        # Fetch all distinct passages concurrently while preserving input order
+        tasks = [self.fetch_remote(r.query_ref, version) for r in refs]
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+
+        succeeded: list[dict[str, Any]] = []
+        failed: list[str] = []
+        for ref_obj, res in zip(refs, results):
+            if isinstance(res, Exception):
+                failed.append(f"{ref_obj.canonical}: {res}")
+            else:
+                succeeded.append(res)
+
+        if not succeeded:
+            raise RuntimeError("；".join(failed) if failed else "未能拉取任何经文，请检查章节格式")
+
+        # Deduplicate preload lines by canonical `[Book ch:v]` key while preserving order
+        seen_line_keys: set[str] = set()
+        merged_preload_lines: list[str] = []
+        ref_labels: list[str] = []
+        card_blocks: list[str] = []
+        verse_key_re = re.compile(r"^\[\s*([^\]]+?)\s*\]")
+
+        for item in succeeded:
+            ref_labels.append(item["reference"])
+            card_blocks.append(f"{item['reference']} — {item['text']}")
+            block = item.get("preload_text") or f"[{item['reference']}] {item['text']}"
+            for raw_line in block.splitlines():
+                line = raw_line.strip()
+                if not line:
+                    continue
+                m_key = verse_key_re.match(line)
+                norm_key = (
+                    re.sub(r"\s+", " ", m_key.group(1).strip().lower())
+                    if m_key
+                    else line.lower()
+                )
+                if norm_key not in seen_line_keys:
+                    seen_line_keys.add(norm_key)
+                    merged_preload_lines.append(line)
+
+        first = succeeded[0]
+        return {
+            "reference": " · ".join(ref_labels),
+            "references": ref_labels,
+            "count": len(succeeded),
+            "version": first["version"],
+            "requested_version": first.get("requested_version", first["version"]),
+            "text": "\n".join(card_blocks),
+            "preload_text": "\n".join(merged_preload_lines),
+            "source": first.get("source", "bible_api"),
+            "failed": failed,
+        }
 
     async def resolve_for_live_card(self, ref: BibleReference) -> dict[str, Any] | None:
         # 1. Instant 0ms match against today's preloaded ESV/NIV passage

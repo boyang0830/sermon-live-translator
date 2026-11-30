@@ -864,3 +864,60 @@ def test_api_bible_usfm_classification_and_passage_fetch(monkeypatch):
     assert res["reference"] == "John 3:16"
     assert "one and only Son" in res["text"]
     assert "[John 3:16]" in res["preload_text"]
+
+
+def test_batch_multi_book_scripture_fetch_and_deduplication(monkeypatch):
+    import asyncio
+    import bible_scripture
+
+    # Mixed Chinese + English, multiple books, order preserved, duplicate ref deduped
+    refs = bible_scripture.parse_batch_references(
+        "约翰福音 3:16，Romans 8:1-2；诗篇 23:1-2，John 3:16"
+    )
+    assert [r.canonical for r in refs] == ["John 3:16", "Romans 8:1-2", "Psalms 23:1-2"]
+
+    # Mock fetch_remote to verify multi-book fetch & overlapping verse line dedup
+    resolver = bible_scripture.ScriptureResolver()
+
+    async def fake_fetch(ref_str, version=None):
+        if "John 3:16" in ref_str:
+            return {
+                "reference": "John 3:16",
+                "version": "NIV",
+                "requested_version": "NIV",
+                "text": "For God so loved the world...",
+                "preload_text": "[John 3:16] For God so loved the world...",
+                "source": "api_bible",
+            }
+        if "Romans 8:1-2" in ref_str:
+            return {
+                "reference": "Romans 8:1-2",
+                "version": "NIV",
+                "requested_version": "NIV",
+                "text": "[1] No condemnation [2] Law of the Spirit",
+                "preload_text": "[Romans 8:1] No condemnation\n[Romans 8:2] Law of the Spirit",
+                "source": "api_bible",
+            }
+        return {
+            "reference": "Romans 8:2-3",
+            "version": "NIV",
+            "requested_version": "NIV",
+            "text": "[2] Law of the Spirit [3] For what the law was powerless",
+            "preload_text": "[Romans 8:2] Law of the Spirit\n[Romans 8:3] For what the law was powerless",
+            "source": "api_bible",
+        }
+
+    monkeypatch.setattr(resolver, "fetch_remote", fake_fetch)
+
+    batch = asyncio.run(
+        resolver.fetch_many_remote("约翰福音 3:16，罗马书 8:1-2；Romans 8:2-3", "NIV")
+    )
+    assert batch["count"] == 3
+    assert batch["references"] == ["John 3:16", "Romans 8:1-2", "Romans 8:2-3"]
+    # Overlapping [Romans 8:2] must appear only ONCE
+    lines = batch["preload_text"].splitlines()
+    assert len(lines) == 4
+    assert lines[0].startswith("[John 3:16]")
+    assert lines[1].startswith("[Romans 8:1]")
+    assert lines[2].startswith("[Romans 8:2]")
+    assert lines[3].startswith("[Romans 8:3]")

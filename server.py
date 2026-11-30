@@ -3250,7 +3250,7 @@ async def api_scripture_fetch(request: Request) -> JSONResponse:
         return JSONResponse({"error": "请输入经文引用（如 罗马书 8:1-4 或 Romans 8:1-4）"}, status_code=400)
 
     try:
-        data = await broadcast_hub.scripture_resolver.fetch_remote(ref_str, version)
+        data = await broadcast_hub.scripture_resolver.fetch_many_remote(ref_str, version)
         return JSONResponse(data)
     except Exception as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
