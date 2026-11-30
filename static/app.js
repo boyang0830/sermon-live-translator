@@ -6,6 +6,14 @@ const PREV_STORAGE_KEY = "sermon_live_translator_prefs_v5";
 const DEFAULT_SPLIT_PCT = 68;
 const MIN_SPLIT_PCT = 25;
 const MAX_SPLIT_PCT = 85;
+const FALLBACK_BIBLE_VERSIONS = [
+  { id: "ESV", label: "ESV · English Standard Version（推荐 / 北美华人教会常用）" },
+  { id: "NIV", label: "NIV · New International Version" },
+  { id: "NASB", label: "NASB · New American Standard Bible" },
+  { id: "NKJV", label: "NKJV · New King James Version" },
+  { id: "KJV", label: "KJV · King James Version（公版 / 免 Key 实时拉取）" },
+  { id: "WEB", label: "WEB · World English Bible（现代公版 / 免 Key 实时拉取）" },
+];
 
 const el = {
   liveDot: document.getElementById("liveDot"),
@@ -1178,7 +1186,11 @@ async function fetchPreloadScripture() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      showBanner(data.error || "拉取经文失败");
+      if (res.status === 404) {
+        showBanner("当前后台仍是旧版服务，请先在终端按 Ctrl+C 停止后重新运行 ./start.sh，再点拉取经文。");
+      } else {
+        showBanner(data.error || "拉取经文失败");
+      }
       return;
     }
     hideBanner();
@@ -1775,14 +1787,21 @@ async function init() {
 
   el.sermonContextInput.value = prefs.sermonContext || "";
   if (el.bibleVersionSelect) {
+    const versions =
+      Array.isArray(cfg.bible_versions) && cfg.bible_versions.length > 0
+        ? cfg.bible_versions
+        : FALLBACK_BIBLE_VERSIONS;
     el.bibleVersionSelect.innerHTML = "";
-    for (const v of cfg.bible_versions || []) {
+    const validVersions = new Set();
+    for (const v of versions) {
+      validVersions.add(v.id);
       const opt = document.createElement("option");
       opt.value = v.id;
       opt.textContent = v.label;
       el.bibleVersionSelect.appendChild(opt);
     }
-    el.bibleVersionSelect.value = prefs.bibleVersion || cfg.default_bible_version || "ESV";
+    const desiredVer = prefs.bibleVersion || cfg.default_bible_version || "ESV";
+    el.bibleVersionSelect.value = validVersions.has(desiredVer) ? desiredVer : "ESV";
   }
   if (el.scripturePassageInput) {
     el.scripturePassageInput.value = prefs.scripturePassage || "";

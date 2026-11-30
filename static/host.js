@@ -1,6 +1,14 @@
 import { Pcm24kPlayer } from "/static/audio-player.js?v=4";
 
 const PREFS_KEY = "sermon_mobile_host_prefs_v1";
+const FALLBACK_BIBLE_VERSIONS = [
+  { id: "ESV", label: "ESV · English Standard Version（推荐 / 北美华人教会常用）" },
+  { id: "NIV", label: "NIV · New International Version" },
+  { id: "NASB", label: "NASB · New American Standard Bible" },
+  { id: "NKJV", label: "NKJV · New King James Version" },
+  { id: "KJV", label: "KJV · King James Version（公版 / 免 Key 实时拉取）" },
+  { id: "WEB", label: "WEB · World English Bible（现代公版 / 免 Key 实时拉取）" },
+];
 
 const el = {
   statusDot: document.getElementById("statusDot"),
@@ -623,18 +631,21 @@ async function loadAuthorizedWorkspace() {
 
   setDirection(prefs.direction || cfg.default_direction || "zh-en");
   if (el.bibleVersionSelect) {
+    const versions =
+      Array.isArray(cfg.bible_versions) && cfg.bible_versions.length > 0
+        ? cfg.bible_versions
+        : FALLBACK_BIBLE_VERSIONS;
     el.bibleVersionSelect.innerHTML = "";
-    for (const bv of cfg.bible_versions || []) {
+    const validBv = new Set();
+    for (const bv of versions) {
+      validBv.add(bv.id);
       const opt = document.createElement("option");
       opt.value = bv.id;
       opt.textContent = bv.label;
       el.bibleVersionSelect.appendChild(opt);
     }
-    const validBv = new Set((cfg.bible_versions || []).map((b) => b.id));
-    el.bibleVersionSelect.value =
-      prefs.bibleVersion && validBv.has(prefs.bibleVersion)
-        ? prefs.bibleVersion
-        : cfg.default_bible_version || "ESV";
+    const desiredBv = prefs.bibleVersion || cfg.default_bible_version || "ESV";
+    el.bibleVersionSelect.value = validBv.has(desiredBv) ? desiredBv : "ESV";
   }
   if (el.scripturePassageInput) {
     el.scripturePassageInput.value = prefs.scripturePassage || "";

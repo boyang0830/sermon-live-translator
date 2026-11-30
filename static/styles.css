@@ -448,6 +448,10 @@ textarea:focus-visible {
   gap: 0.45rem;
 }
 
+.input-action-row + textarea {
+  margin-top: 0.65rem;
+}
+
 .input-action-row input {
   flex: 1;
   min-width: 0;
@@ -456,6 +460,7 @@ textarea:focus-visible {
 .input-action-row .btn {
   flex-shrink: 0;
   white-space: nowrap;
+  padding: 0.5rem 0.8rem;
 }
 
 select,
