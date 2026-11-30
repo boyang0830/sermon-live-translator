@@ -26,10 +26,6 @@ logger = logging.getLogger("sermon-live-translator.scripture")
 BIBLE_VERSIONS: list[dict[str, str]] = [
     {"id": "NIV", "label": "NIV · New International Version（北美华人教会最常用）", "full_name": "New International Version"},
     {"id": "ESV", "label": "ESV · English Standard Version（严谨直译推荐）", "full_name": "English Standard Version"},
-    {"id": "NLT", "label": "NLT · New Living Translation（青少年/慕道友易懂）", "full_name": "New Living Translation"},
-    {"id": "NASB", "label": "NASB · New American Standard Bible（逐节解经）", "full_name": "New American Standard Bible"},
-    {"id": "NKJV", "label": "NKJV · New King James Version（传统庄重）", "full_name": "New King James Version"},
-    {"id": "BSB", "label": "BSB · Berean Standard Bible（现代公版 / 免 Key 直拉）", "full_name": "Berean Standard Bible"},
     {"id": "KJV", "label": "KJV · King James Version（古典公版 / 免 Key 直拉）", "full_name": "King James Version"},
     {"id": "WEB", "label": "WEB · World English Bible（现代公版 / 免 Key 直拉）", "full_name": "World English Bible"},
 ]

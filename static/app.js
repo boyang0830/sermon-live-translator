@@ -9,10 +9,6 @@ const MAX_SPLIT_PCT = 85;
 const FALLBACK_BIBLE_VERSIONS = [
   { id: "NIV", label: "NIV · New International Version（北美华人教会最常用）" },
   { id: "ESV", label: "ESV · English Standard Version（严谨直译推荐）" },
-  { id: "NLT", label: "NLT · New Living Translation（青少年/慕道友易懂）" },
-  { id: "NASB", label: "NASB · New American Standard Bible（逐节解经）" },
-  { id: "NKJV", label: "NKJV · New King James Version（传统庄重）" },
-  { id: "BSB", label: "BSB · Berean Standard Bible（现代公版 / 免 Key 直拉）" },
   { id: "KJV", label: "KJV · King James Version（古典公版 / 免 Key 直拉）" },
   { id: "WEB", label: "WEB · World English Bible（现代公版 / 免 Key 直拉）" },
 ];
@@ -1873,7 +1869,7 @@ async function init() {
     if (cfg.has_env_api_bible_key) activeApis.push("API.Bible（正版 NIV 等已开通译本）");
     if (cfg.has_env_esv_key) activeApis.push("Crossway 官方 ESV");
     if (activeApis.length > 0) {
-      el.scriptureHelp.textContent = `已启用 ${activeApis.join(" + ")}，并免费支持 BSB / KJV / WEB 直拉，也可直接粘贴任意译本原文。`;
+      el.scriptureHelp.textContent = `已启用 ${activeApis.join(" + ")}，并免费支持 KJV / WEB 直拉，也可直接粘贴任意译本原文。`;
     }
   }
   if (el.scripturePassageInput) {
