@@ -180,6 +180,11 @@ _BOOK_ALIASES: list[tuple[str, list[str]]] = [
     ("Revelation", ["启示录", "Revelation", "Revelations", "Rev"]),
 ]
 
+# Canonical Protestant book number (1..66) for Chinese Union Version Simplified (getbible.net/v2/cus)
+BOOK_TO_NUMBER: dict[str, int] = {
+    _canonical: _idx for _idx, (_canonical, _) in enumerate(_BOOK_ALIASES, start=1)
+}
+
 _ALIAS_TO_BOOK: dict[str, str] = {}
 _ZH_ALIASES: list[str] = []
 _EN_ALIASES: list[str] = []
@@ -567,6 +572,7 @@ class ScriptureResolver:
         self.version: str = "ESV"
         self.preloaded_verses: dict[tuple[str, int, int], str] = {}
         self._cache: dict[tuple[str, str], dict[str, Any]] = {}
+        self._cuv_chapters: dict[tuple[str, int], dict[int, str]] = {}
         self._api_bible_catalog: dict[str, str] = {}
         self._api_bible_catalog_key: str = ""
         self._api_bible_catalog_ts: float = 0.0
@@ -885,3 +891,113 @@ class ScriptureResolver:
         except Exception as exc:
             logger.debug("Live scripture lookup skipped for %s: %s", ref.canonical, exc)
             return None
+
+    async def fetch_cuv_chapter(self, book: str, chapter: int) -> dict[int, str]:
+        """
+        Fetch Simplified Chinese Union Version (和合本简体, Public Domain) verses for a chapter.
+        Cached per (book, chapter) in memory so repeated Qwen sessions incur 0 network overhead.
+        """
+        cache_key = (book, chapter)
+        if cache_key in self._cuv_chapters:
+            return self._cuv_chapters[cache_key]
+
+        book_nr = BOOK_TO_NUMBER.get(book)
+        if not book_nr or chapter < 1 or chapter > 150:
+            return {}
+
+        verses: dict[int, str] = {}
+        url = f"https://api.getbible.net/v2/cus/{book_nr}/{chapter}.json"
+        try:
+            async with httpx.AsyncClient(timeout=4.5) as client:
+                resp = await client.get(url)
+                if resp.status_code == 200:
+                    payload = resp.json()
+                    raw_verses = payload.get("verses") or []
+                    if isinstance(raw_verses, dict):
+                        iterable = raw_verses.values()
+                    else:
+                        iterable = raw_verses
+                    for item in iterable:
+                        if not isinstance(item, dict):
+                            continue
+                        v_num = int(item.get("verse") or 0)
+                        raw_txt = str(item.get("text") or "")
+                        # getbible CUV Simplified often puts spaces between CJK characters
+                        cleaned = re.sub(r"\s+", "", raw_txt).strip("「」『』“”\"' ")
+                        if v_num > 0 and cleaned:
+                            verses[v_num] = cleaned
+        except Exception as exc:
+            logger.warning("Failed to fetch CUV Simplified chapter %s %s: %s", book, chapter, exc)
+
+        if verses:
+            self._cuv_chapters[cache_key] = verses
+        return verses
+
+    async def build_qwen_scripture_phrases(
+        self,
+        passage_text: str,
+        direction: str = "zh-en",
+        max_pairs: int = 60,
+        max_term_chars: int = 190,
+    ) -> dict[str, str]:
+        """
+        Build aligned Chinese Union Version (和合本简体) <-> Preloaded English (NIV/ESV/etc.)
+        phrase pairs for Qwen3.8 `translation.corpus.phrases`.
+
+        Since Qwen3.8 LiveTranslate does not accept free-text system_instruction, pairing
+        each preloaded verse with its CUV Simplified counterpart guides Qwen3.8 to emit the
+        chosen English Bible translation wording during live speech translation.
+        """
+        import asyncio
+
+        indexed = index_preloaded_scripture(passage_text)
+        if not indexed:
+            return {}
+
+        # Fetch all unique (book, chapter) Simplified CUV chapters concurrently
+        chapters = sorted({(book, ch) for book, ch, _ in indexed.keys()})[:12]
+        chap_results = await asyncio.gather(
+            *(self.fetch_cuv_chapter(book, ch) for book, ch in chapters),
+            return_exceptions=True,
+        )
+        cuv_by_chapter: dict[tuple[str, int], dict[int, str]] = {}
+        for key, res in zip(chapters, chap_results):
+            if isinstance(res, dict) and res:
+                cuv_by_chapter[key] = res
+
+        phrases: dict[str, str] = {}
+
+        def _add_pair(src: str, tgt: str) -> None:
+            s = src.strip()
+            t = tgt.strip()
+            if not s or not t:
+                return
+            if len(s) > max_term_chars or len(t) > max_term_chars:
+                return
+            if len(phrases) < max_pairs:
+                phrases[s] = t
+
+        for (book, ch, v), en_raw in indexed.items():
+            zh_raw = cuv_by_chapter.get((book, ch), {}).get(v)
+            if not zh_raw:
+                continue
+            en_clean = re.sub(r"\s+", " ", en_raw).strip().strip('"“”')
+            zh_clean = zh_raw.strip()
+
+            src, tgt = (zh_clean, en_clean) if direction == "zh-en" else (en_clean, zh_clean)
+            if len(src) <= max_term_chars and len(tgt) <= max_term_chars:
+                _add_pair(src, tgt)
+            else:
+                # If a verse exceeds Qwen's ~200-char phrase ceiling, split only when
+                # sentence/clause counts match so alignment stays accurate
+                zh_parts = [p.strip() for p in re.split(r"[。；！？]+", zh_clean) if p.strip()]
+                en_parts = [p.strip() for p in re.split(r"[.;!?]+", en_clean) if p.strip()]
+                if len(zh_parts) == len(en_parts) and len(zh_parts) > 1:
+                    for zp, ep in zip(zh_parts, en_parts):
+                        ps, pt = (zp, ep) if direction == "zh-en" else (ep, zp)
+                        _add_pair(ps, pt)
+
+            if len(phrases) >= max_pairs:
+                break
+
+        return phrases

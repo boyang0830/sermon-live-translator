@@ -1,5 +1,5 @@
 import { Pcm24kPlayer } from "/static/audio-player.js?v=3";
-import { QwenWebRtcClient } from "/static/qwen-webrtc.js?v=3";
+import { QwenWebRtcClient } from "/static/qwen-webrtc.js?v=4";
 
 const STORAGE_KEY = "sermon_live_translator_prefs_v6";
 const PREV_STORAGE_KEY = "sermon_live_translator_prefs_v5";
@@ -1469,6 +1469,7 @@ async function startQwenWebRtcSession() {
       qwenVadMode: el.qwenVadModeSelect.value,
       glossary: el.glossaryInput.value,
       sermonContext: el.sermonContextInput.value,
+      scripturePassage: el.scripturePassageInput?.value || "",
       saveTranscript: el.saveTranscriptCheckbox.checked,
       regionSpec: getSelectedDashScopeRegionSpec(),
     });

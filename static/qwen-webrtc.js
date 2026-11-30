@@ -180,6 +180,7 @@ export class QwenWebRtcClient {
         qwen_vad_mode: options.qwenVadMode,
         glossary: options.glossary,
         sermon_context: options.sermonContext,
+        scripture_passage: options.scripturePassage || "",
         save_transcript: options.saveTranscript,
       }),
     });
@@ -192,6 +193,7 @@ export class QwenWebRtcClient {
     this.pendingSessionUpdate = data.session_update;
     this._logFileName = data.log_file || null;
     this._phraseCount = data.phrase_count || 0;
+    this._scripturePhraseCount = data.scripture_phrase_count || 0;
     this._directionLabel = data.direction_label || options.direction;
 
     await this.pc.setRemoteDescription({
@@ -295,9 +297,13 @@ export class QwenWebRtcClient {
         this.sessionReady = true;
         this._attachMicrophoneTrack()
           .then(() => {
+            const scriptureNote =
+              this._scripturePhraseCount > 0
+                ? ` · 含 ${this._scripturePhraseCount} 节经文对照`
+                : "";
             this.cb.onStatus?.(
               "live",
-              `Qwen3.8 WebRTC 直连已就绪（${this._directionLabel} · 已加载 ${this._phraseCount} 条术语）`,
+              `Qwen3.8 WebRTC 直连已就绪（${this._directionLabel} · 已加载 ${this._phraseCount} 条术语${scriptureNote}）`,
               this._logFileName
             );
           })

@@ -269,7 +269,7 @@
           <textarea
             id="scripturePassageInput"
             rows="4"
-            placeholder="点击「拉取经文」或直接粘贴今日 ESV/NIV 英文经文原文。开播后 Gemini 3.5 会逐字引用此经文，读经识别卡片也会零延迟优先显示此原文。"
+            placeholder="点击「拉取经文」或直接粘贴今日 NIV/ESV 英文经文原文。开播后 Gemini 3.5 会逐字引用，Qwen3.8 也会自动配对中文和合本注入词典，读经识别卡片同步零延迟展示。"
           ></textarea>
           <p class="field-help" id="scriptureHelp">
             免费支持 KJV / WEB 一键拉取；配置 <code>ESV_API_KEY</code> 可一键拉取官方 ESV，也可直接粘贴任意译本原文。
@@ -524,6 +524,6 @@
     </div>
   </div>
 
-  <script type="module" src="/static/app.js?v=8"></script>
+  <script type="module" src="/static/app.js?v=9"></script>
 </body>
 </html>

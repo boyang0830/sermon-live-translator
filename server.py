@@ -2671,6 +2671,19 @@ async def ws_translate(websocket: WebSocket) -> None:
                         payload.get("glossary"),
                         payload.get("sermon_context"),
                     )
+                    if scripture_passage:
+                        try:
+                            scripture_phrases = await hub.scripture_resolver.build_qwen_scripture_phrases(
+                                scripture_passage, direction=direction
+                            )
+                            if scripture_phrases:
+                                phrases.update(scripture_phrases)
+                                logger.info(
+                                    "Injected %d CUV<->English scripture phrase pairs into Qwen WS session",
+                                    len(scripture_phrases),
+                                )
+                        except Exception as exc:
+                            logger.warning("Failed to build Qwen WS scripture phrases: %s", exc)
 
                     await hub.start_session(
                         model=model_id,
@@ -2844,6 +2857,23 @@ async def api_qwen_webrtc_sdp(request: Request) -> JSONResponse:
         payload.get("glossary"),
         payload.get("sermon_context"),
     )
+    scripture_passage = (payload.get("scripture_passage") or "").strip()
+    scripture_phrase_count = 0
+    if scripture_passage:
+        try:
+            scripture_phrases = await broadcast_hub.scripture_resolver.build_qwen_scripture_phrases(
+                scripture_passage, direction=direction
+            )
+            if scripture_phrases:
+                phrases.update(scripture_phrases)
+                scripture_phrase_count = len(scripture_phrases)
+                logger.info(
+                    "Injected %d CUV<->English scripture phrase pairs into Qwen WebRTC session",
+                    scripture_phrase_count,
+                )
+        except Exception as exc:
+            logger.warning("Failed to build Qwen WebRTC scripture phrases: %s", exc)
+
     session_update = build_qwen_session_update(
         direction=direction,
         voice_mode=voice_mode,
@@ -2888,6 +2918,7 @@ async def api_qwen_webrtc_sdp(request: Request) -> JSONResponse:
             "answer_sdp": answer_sdp,
             "session_update": session_update,
             "phrase_count": len(phrases),
+            "scripture_phrase_count": scripture_phrase_count,
             "direction_label": dir_spec["label"],
             "log_file": log_file,
         }

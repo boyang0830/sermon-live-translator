@@ -921,3 +921,47 @@ def test_batch_multi_book_scripture_fetch_and_deduplication(monkeypatch):
     assert lines[1].startswith("[Romans 8:1]")
     assert lines[2].startswith("[Romans 8:2]")
     assert lines[3].startswith("[Romans 8:3]")
+
+
+def test_qwen_scripture_cuv_phrase_injection(monkeypatch):
+    import asyncio
+    import bible_scripture
+
+    assert bible_scripture.BOOK_TO_NUMBER["Genesis"] == 1
+    assert bible_scripture.BOOK_TO_NUMBER["John"] == 43
+    assert bible_scripture.BOOK_TO_NUMBER["Romans"] == 45
+    assert bible_scripture.BOOK_TO_NUMBER["Revelation"] == 66
+
+    resolver = bible_scripture.ScriptureResolver()
+
+    async def fake_cuv_chapter(book, ch):
+        if (book, ch) == ("John", 3):
+            return {16: "神爱世人，甚至将他的独生子赐给他们，叫一切信他的，不至灭亡，反得永生。"}
+        if (book, ch) == ("Romans", 8):
+            return {1: "如今，那些在基督耶稣里的就不定罪了。"}
+        return {}
+
+    monkeypatch.setattr(resolver, "fetch_cuv_chapter", fake_cuv_chapter)
+
+    preloaded = (
+        "[John 3:16] For God so loved the world that he gave his one and only Son, that whoever believes in him shall not perish but have eternal life.\n"
+        "[Romans 8:1] Therefore, there is now no condemnation for those who are in Christ Jesus,"
+    )
+
+    zh_en = asyncio.run(resolver.build_qwen_scripture_phrases(preloaded, direction="zh-en"))
+    assert len(zh_en) == 2
+    assert (
+        zh_en["神爱世人，甚至将他的独生子赐给他们，叫一切信他的，不至灭亡，反得永生。"]
+        == "For God so loved the world that he gave his one and only Son, that whoever believes in him shall not perish but have eternal life."
+    )
+    assert (
+        zh_en["如今，那些在基督耶稣里的就不定罪了。"]
+        == "Therefore, there is now no condemnation for those who are in Christ Jesus,"
+    )
+
+    en_zh = asyncio.run(resolver.build_qwen_scripture_phrases(preloaded, direction="en-zh"))
+    assert len(en_zh) == 2
+    assert (
+        en_zh["Therefore, there is now no condemnation for those who are in Christ Jesus,"]
+        == "如今，那些在基督耶稣里的就不定罪了。"
+    )
