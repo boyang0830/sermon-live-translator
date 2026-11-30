@@ -1,4 +1,4 @@
-import { Pcm24kPlayer } from "/static/audio-player.js?v=5";
+import { Pcm24kPlayer } from "/static/audio-player.js?v=6";
 
 const PREFS_KEY = "sermon_listener_prefs_v2";
 const PIN_SESSION_KEY = "sermon_listener_pin";
@@ -178,14 +178,26 @@ const player = new Pcm24kPlayer({
   onStateChange: (ctxState) => {
     if (!state.audioEnabled || state.audioMuted) return;
     if (ctxState === "running") {
+      clearTimeout(state._resumeDebounceTimer);
       state.needsAudioResume = false;
       el.audioPrompt.classList.add("hidden");
       updateAudioDockUI();
     } else if (ctxState === "suspended" || ctxState === "interrupted") {
-      // iOS Safari puts AudioContext in "interrupted" or "suspended" after lock screen
-      state.needsAudioResume = true;
-      updateAudioPromptUI();
-      updateAudioDockUI();
+      // Try one silent auto-resume first (handles brief Bluetooth/headphone route switches)
+      clearTimeout(state._resumeDebounceTimer);
+      state._resumeDebounceTimer = setTimeout(async () => {
+        if (!state.audioEnabled || state.audioMuted) return;
+        const ok = await player.resumeIfNeeded();
+        if (ok) {
+          state.needsAudioResume = false;
+          el.audioPrompt.classList.add("hidden");
+        } else {
+          state.needsAudioResume = true;
+          updateAudioPromptUI();
+          attachOneShotTapResume();
+        }
+        updateAudioDockUI();
+      }, 380);
     }
   },
 });
@@ -685,7 +697,7 @@ function handleServerMessage(msg) {
     if ((!wasLive && state.live) || (state.live && nextSessionId !== prevSessionId)) {
       clearCaptions();
       renderScriptureCard(null);
-      if (state.audioEnabled && !state.audioMuted) {
+      if (state.audioEnabled && !state.audioMuted && !player.isRunning()) {
         player.resumeIfNeeded().then((ok) => {
           state.needsAudioResume = !ok;
           updateAudioPromptUI();
@@ -786,9 +798,19 @@ function handleBinaryAudio(arrayBuffer) {
         updateAudioPromptUI();
         updateAudioDockUI();
         attachOneShotTapResume();
+      } else if (state.needsAudioResume) {
+        state.needsAudioResume = false;
+        updateAudioPromptUI();
+        updateAudioDockUI();
       }
     });
     return;
+  }
+
+  if (state.needsAudioResume) {
+    state.needsAudioResume = false;
+    updateAudioPromptUI();
+    updateAudioDockUI();
   }
 
   const view = new DataView(arrayBuffer);

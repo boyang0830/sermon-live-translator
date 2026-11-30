@@ -132,7 +132,9 @@ export class Pcm24kPlayer {
       if (!this._keepAliveAudio.isConnected && document.body) {
         document.body.appendChild(this._keepAliveAudio);
       }
-      this._keepAliveAudio.play().catch(() => {});
+      if (this._keepAliveAudio.paused) {
+        this._keepAliveAudio.play().catch(() => {});
+      }
     }
 
     if ("mediaSession" in navigator) {
@@ -410,17 +412,15 @@ export class Pcm24kPlayer {
     }
 
     const now = this.ctx.currentTime;
-    // Detect frozen WebKit AudioContext clock (iOS Safari occasionally reports "running"
-    // after lock-screen interruption while currentTime stays frozen, silently dropping audio)
+    // If WebKit's AudioContext clock stalls briefly (e.g. Bluetooth route switch), gently
+    // re-anchor the playout cursor and resume without falsely kicking UI into "Resume"
     if (now === this._lastClockTime) {
       if (this._clockStuckSinceMs === 0) {
         this._clockStuckSinceMs = performance.now();
-      } else if (performance.now() - this._clockStuckSinceMs > 1600) {
-        this._clockStuckSinceMs = 0;
+      } else if (performance.now() - this._clockStuckSinceMs > 2500) {
+        this._clockStuckSinceMs = performance.now();
         this.nextStartTime = now + this.lookaheadSeconds;
         this.ctx.resume().catch(() => {});
-        this.onStateChange?.("interrupted");
-        return;
       }
     } else {
       this._lastClockTime = now;
