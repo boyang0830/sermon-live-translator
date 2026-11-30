@@ -677,10 +677,24 @@ def test_scripture_preload_index_and_prompt_injection():
         bible_version="ESV",
         scripture_passage=sample_esv,
     )
-    assert "SCRIPTURE QUOTATION RULE" in si
     assert "English Standard Version (ESV)" in si
-    assert "TODAY'S AUTHORITATIVE SCRIPTURE PASSAGE" in si
+    assert "Reference wording for today's Bible passages (ESV)" in si
     assert "no condemnation for those who are in Christ Jesus" in si
+    # Must NOT contain conflicting "DO NOT translate" directive that triggers Live Translate loops
+    assert "DO NOT translate" not in si
+
+    # Repetition-loop detector must catch real 3x loops and ignore normal speech
+    assert server.detect_repetition_loop(
+        "Romans chapter 8, verses 1-3. Romans chapter 8, verses 1-3. Romans chapter 8, verses 1-3."
+    ) is True
+    assert server.detect_repetition_loop(
+        "so I also know that the greatest value of a person lies in loving the Lord, "
+        "so I also know that the greatest value of a person lies in loving the Lord, "
+        "so I also know that the greatest value of a person lies in loving the Lord,"
+    ) is True
+    assert server.detect_repetition_loop(
+        "Brothers and sisters, peace to you. Today we open Romans 8. Amen, Amen!"
+    ) is False
 
     client = TestClient(server.app)
     cfg = client.get("/api/config").json()

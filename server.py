@@ -641,6 +641,20 @@ def find_sentence_split_index(text: str, direction: str = "zh-en") -> int | None
     return None
 
 
+def detect_repetition_loop(recent_text: str) -> bool:
+    """
+    Detect degenerate repetition loops in streaming Live Translate output
+    (e.g., repeating the same 18+ char clause 3+ times in a row due to acoustic
+    feedback or model KV-cache degeneration).
+    """
+    cleaned = re.sub(r"\s+", " ", (recent_text or "").strip().lower())
+    if len(cleaned) < 54:
+        return False
+    # Check the trailing window for any 18..140-char phrase repeated 3 times consecutively
+    tail = cleaned[-500:]
+    return bool(re.search(r"(.{18,140}?)\s*(?:[,.;:，。；、]?\s*\1){2}", tail))
+
+
 def build_system_instruction(
     model_id: str,
     custom_rules: str | None = None,
@@ -656,27 +670,33 @@ def build_system_instruction(
 
     ver_id = (bible_version or "ESV").strip().upper()
     ver_spec = BIBLE_VERSION_MAP.get(ver_id, BIBLE_VERSION_MAP["ESV"])
+    # Keep scripture guidance concise & strictly framed as translation phrasing preference
+    # (Gemini 3.5 Live Translate degrades into repetition loops if given heavy "DO NOT translate" overrides)
     if direction == "zh-en":
         sections.append(
-            f"SCRIPTURE QUOTATION RULE (CRITICAL): Whenever the speaker reads aloud or quotes Bible "
-            f"verses in Mandarin Chinese (such as the Chinese Union Version / 和合本), DO NOT translate "
-            f"literally word-for-word from Chinese. Instead, directly quote the established English wording "
-            f"of the {ver_spec['full_name']} ({ver_spec['id']}) for those verses."
+            f"When translating Bible quotations, prefer the established wording of the "
+            f"{ver_spec['full_name']} ({ver_spec['id']})."
         )
     else:
         sections.append(
-            "SCRIPTURE QUOTATION RULE (CRITICAL): Whenever the speaker reads aloud or quotes English Bible "
-            "verses, DO NOT translate ad-hoc word-for-word. Instead, directly quote the established Chinese "
-            "Union Version (和合本) wording for those verses."
+            "When translating Bible quotations, prefer the established wording of the "
+            "Chinese Union Version (和合本)."
         )
 
     passage_clean = (scripture_passage or "").strip()
     if passage_clean:
-        sections.append(
-            f"TODAY'S AUTHORITATIVE SCRIPTURE PASSAGE ({ver_spec['id']}) — Whenever the speaker reads or "
-            f"quotes any part of this passage, output these EXACT words verbatim instead of translating ad-hoc:\n"
-            f"{passage_clean}"
-        )
+        # Strip bracketed verse tags like [John 3:16] to avoid confusing live audio translation formatting
+        clean_lines = [
+            re.sub(r"^\[\s*[^\]]+?\s*\]\s*", "", ln.strip())
+            for ln in passage_clean.splitlines()
+            if ln.strip()
+        ]
+        compact_passage = " ".join(clean_lines)[:900]
+        if compact_passage:
+            sections.append(
+                f"Reference wording for today's Bible passages ({ver_spec['id']}):\n"
+                f"{compact_passage}"
+            )
 
     if MODELS.get(model_id, {}).get("mode") == "live_agent":
         sections.append(dir_spec["live_agent_guardrail"])
@@ -2245,11 +2265,19 @@ class LiveTranslationBridge:
     ) -> None:
         input_buf: list[str] = []
         output_buf: list[str] = []
+        rolling_output_window = ""
         last_sent_audio_turn_id: int | None = None
         turn_has_output = False
         last_output_text_at: float = 0.0
         src_tag = self.dir_spec["source_lang_tag"]
         tgt_tag = self.dir_spec["target_lang_tag"]
+
+        def drain_audio_queue() -> None:
+            while not self._audio_queue.empty():
+                try:
+                    self._audio_queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
 
         def flush_logs() -> None:
             if input_buf:
@@ -2355,6 +2383,20 @@ class LiveTranslationBridge:
 
                         last_output_text_at = now_mono
                         incoming = out_tr.text
+                        rolling_output_window = (rolling_output_window + incoming)[-600:]
+                        if detect_repetition_loop(rolling_output_window):
+                            logger.warning(
+                                "Detected Gemini Live Translate repetition loop; resetting session cleanly"
+                            )
+                            self._resumption_handle = None
+                            drain_audio_queue()
+                            await advance_segment()
+                            await self.hub.broadcast_event(
+                                {"type": "interrupted", "turn_id": self._turn_id}
+                            )
+                            reconnect_requested.set()
+                            return
+
                         combined = "".join(output_buf) + incoming
                         split_idx = find_sentence_split_index(combined, self.direction)
 
