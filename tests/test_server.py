@@ -768,3 +768,99 @@ def test_live_scripture_card_broadcast_late_join_and_clear():
         ).status_code
         == 403
     )
+
+
+def test_api_bible_usfm_classification_and_passage_fetch(monkeypatch):
+    import asyncio
+    import bible_scripture
+
+    # Every canonical book must have a valid 3-letter USFM code
+    for canonical, _ in bible_scripture._BOOK_ALIASES:
+        assert canonical in bible_scripture.BOOK_TO_USFM
+
+    ref1 = bible_scripture.extract_bible_references("约翰福音 3:16")[0]
+    assert bible_scripture.to_usfm_passage_id(ref1) == "JHN.3.16"
+    ref2 = bible_scripture.extract_bible_references("罗马书第八章第一到四节")[0]
+    assert bible_scripture.to_usfm_passage_id(ref2) == "ROM.8.1-ROM.8.4"
+    ref3 = bible_scripture.BibleReference(book="Psalms", chapter=23)
+    assert bible_scripture.to_usfm_passage_id(ref3) == "PSA.23.1-PSA.23.3"
+
+    # API.Bible catalog entry classification
+    assert bible_scripture._classify_api_bible_version(
+        {"id": "78a9f6124f344018-01", "abbreviation": "NIV11", "abbreviationLocal": "NIV", "name": "New International Version 2011"}
+    )[0] == "NIV"
+    assert bible_scripture._classify_api_bible_version(
+        {"id": "nlt-id", "abbreviation": "NLT", "abbreviationLocal": "NLT", "name": "New Living Translation"}
+    )[0] == "NLT"
+    assert bible_scripture._classify_api_bible_version(
+        {"id": "bba9f40183526463-01", "abbreviation": "BSB", "abbreviationLocal": "BSB", "name": "Berean Standard Bible"}
+    )[0] == "BSB"
+
+    # Plain-text numbered passage formatting round-trips through preload indexer
+    card_txt, preload_txt = bible_scripture._format_numbered_passage(
+        "  [1] Therefore, there is now no condemnation for those who are in Christ Jesus, "
+        "[2] because through Christ Jesus the law of the Spirit who gives life has set you free.  ",
+        ref2,
+        "Romans 8:1-2",
+    )
+    assert "[1] Therefore" in card_txt and "[2] because through Christ Jesus" in card_txt
+    indexed = bible_scripture.index_preloaded_scripture(preload_txt)
+    assert indexed[("Romans", 8, 1)].startswith("Therefore, there is now no condemnation")
+    assert indexed[("Romans", 8, 2)].startswith("because through Christ Jesus")
+
+    # Mocked end-to-end API.Bible fetch via ScriptureResolver
+    class FakeResp:
+        def __init__(self, status_code, payload):
+            self.status_code = status_code
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url, headers=None, params=None):
+            assert headers and headers.get("api-key") == "test-api-bible-key"
+            if url.endswith("/v1/bibles"):
+                return FakeResp(
+                    200,
+                    {
+                        "data": [
+                            {
+                                "id": "78a9f6124f344018-01",
+                                "abbreviation": "NIV11",
+                                "abbreviationLocal": "NIV",
+                                "name": "New International Version 2011",
+                            }
+                        ]
+                    },
+                )
+            assert "/passages/JHN.3.16" in url
+            return FakeResp(
+                200,
+                {
+                    "data": {
+                        "reference": "John 3:16",
+                        "content": "[16] For God so loved the world that he gave his one and only Son, that whoever believes in him shall not perish but have eternal life.",
+                    }
+                },
+            )
+
+    monkeypatch.setenv("API_BIBLE_KEY", "test-api-bible-key")
+    monkeypatch.setattr(bible_scripture.httpx, "AsyncClient", FakeAsyncClient)
+
+    resolver = bible_scripture.ScriptureResolver()
+    res = asyncio.run(resolver.fetch_remote("约翰福音 3:16", "NIV"))
+    assert res["source"] == "api_bible"
+    assert res["version"] == "NIV"
+    assert res["reference"] == "John 3:16"
+    assert "one and only Son" in res["text"]
+    assert "[John 3:16]" in res["preload_text"]

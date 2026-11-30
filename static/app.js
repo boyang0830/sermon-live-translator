@@ -7,12 +7,14 @@ const DEFAULT_SPLIT_PCT = 68;
 const MIN_SPLIT_PCT = 25;
 const MAX_SPLIT_PCT = 85;
 const FALLBACK_BIBLE_VERSIONS = [
-  { id: "ESV", label: "ESV · English Standard Version（推荐 / 北美华人教会常用）" },
-  { id: "NIV", label: "NIV · New International Version" },
-  { id: "NASB", label: "NASB · New American Standard Bible" },
-  { id: "NKJV", label: "NKJV · New King James Version" },
-  { id: "KJV", label: "KJV · King James Version（公版 / 免 Key 实时拉取）" },
-  { id: "WEB", label: "WEB · World English Bible（现代公版 / 免 Key 实时拉取）" },
+  { id: "NIV", label: "NIV · New International Version（北美华人教会最常用）" },
+  { id: "ESV", label: "ESV · English Standard Version（严谨直译推荐）" },
+  { id: "NLT", label: "NLT · New Living Translation（青少年/慕道友易懂）" },
+  { id: "NASB", label: "NASB · New American Standard Bible（逐节解经）" },
+  { id: "NKJV", label: "NKJV · New King James Version（传统庄重）" },
+  { id: "BSB", label: "BSB · Berean Standard Bible（现代公版 / 免 Key 直拉）" },
+  { id: "KJV", label: "KJV · King James Version（古典公版 / 免 Key 直拉）" },
+  { id: "WEB", label: "WEB · World English Bible（现代公版 / 免 Key 直拉）" },
 ];
 
 const el = {
@@ -1200,10 +1202,16 @@ async function fetchPreloadScripture() {
       el.scripturePassageInput.value = existing ? `${existing}\n${block}` : block;
     }
     savePrefs();
+    const sourceLabel =
+      data.source === "api_bible"
+        ? "API.Bible 官方正版"
+        : data.source === "esv_api"
+          ? "Crossway 官方正版"
+          : "免费公版库";
     const note =
       data.requested_version && data.version !== data.requested_version
-        ? `已拉取 ${data.reference}（${data.version} 免费全文；若需严格 ${data.requested_version} 可直接粘贴原文替换）。`
-        : `已成功预载 ${data.reference}（${data.version}），开播时将自动生效！`;
+        ? `已拉取 ${data.reference}（当前 ${data.requested_version} 未配置官方 Key，已自动降级为 ${data.version}；也可直接粘贴原文替换）。`
+        : `已从 ${sourceLabel} 预载 ${data.reference}（${data.version}），开播时将自动生效！`;
     if (el.scriptureHelp) el.scriptureHelp.textContent = note;
   } catch (err) {
     showBanner(`拉取经文失败：${err.message}`);
@@ -1802,6 +1810,14 @@ async function init() {
     }
     const desiredVer = prefs.bibleVersion || cfg.default_bible_version || "ESV";
     el.bibleVersionSelect.value = validVersions.has(desiredVer) ? desiredVer : "ESV";
+  }
+  if (el.scriptureHelp) {
+    const activeApis = [];
+    if (cfg.has_env_api_bible_key) activeApis.push("API.Bible（正版 NIV 等已开通译本）");
+    if (cfg.has_env_esv_key) activeApis.push("Crossway 官方 ESV");
+    if (activeApis.length > 0) {
+      el.scriptureHelp.textContent = `已启用 ${activeApis.join(" + ")}，并免费支持 BSB / KJV / WEB 直拉，也可直接粘贴任意译本原文。`;
+    }
   }
   if (el.scripturePassageInput) {
     el.scripturePassageInput.value = prefs.scripturePassage || "";

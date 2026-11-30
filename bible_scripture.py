@@ -4,7 +4,10 @@ for Sermon Live Translator (Solutions 1 & 2):
   - Full 66-book Chinese Union Version (和合本) + English book name normalization
   - Spoken Chinese numeral parser (e.g. "罗马书第八章二十八节", "诗篇一百一十九篇一零五节")
   - Preloaded passage parser (indexes pasted ESV/NIV/etc. verses for instant 0ms verbatim lookup)
-  - Async fallback fetcher: Crossway ESV API (when ESV_API_KEY is set) -> bible-api.com (KJV/WEB)
+  - Async fetcher priority:
+      1. Crossway ESV API (when ESV_API_KEY is set & ESV selected)
+      2. API.Bible official REST API (when API_BIBLE_KEY is set & translation is enabled on app, e.g. NIV/NLT/NASB/NKJV/BSB)
+      3. Free zero-key fallback: bible-api.com (BSB / KJV / WEB)
 """
 
 from __future__ import annotations
@@ -12,6 +15,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -20,15 +24,89 @@ import httpx
 logger = logging.getLogger("sermon-live-translator.scripture")
 
 BIBLE_VERSIONS: list[dict[str, str]] = [
-    {"id": "ESV", "label": "ESV (English Standard Version · 推荐)", "full_name": "English Standard Version"},
-    {"id": "NIV", "label": "NIV (New International Version)", "full_name": "New International Version"},
-    {"id": "NASB", "label": "NASB (New American Standard Bible)", "full_name": "New American Standard Bible"},
-    {"id": "NKJV", "label": "NKJV (New King James Version)", "full_name": "New King James Version"},
-    {"id": "KJV", "label": "KJV (King James Version · 免费全文库)", "full_name": "King James Version"},
-    {"id": "WEB", "label": "WEB (World English Bible · 免费现代英文)", "full_name": "World English Bible"},
+    {"id": "NIV", "label": "NIV · New International Version（北美华人教会最常用）", "full_name": "New International Version"},
+    {"id": "ESV", "label": "ESV · English Standard Version（严谨直译推荐）", "full_name": "English Standard Version"},
+    {"id": "NLT", "label": "NLT · New Living Translation（青少年/慕道友易懂）", "full_name": "New Living Translation"},
+    {"id": "NASB", "label": "NASB · New American Standard Bible（逐节解经）", "full_name": "New American Standard Bible"},
+    {"id": "NKJV", "label": "NKJV · New King James Version（传统庄重）", "full_name": "New King James Version"},
+    {"id": "BSB", "label": "BSB · Berean Standard Bible（现代公版 / 免 Key 直拉）", "full_name": "Berean Standard Bible"},
+    {"id": "KJV", "label": "KJV · King James Version（古典公版 / 免 Key 直拉）", "full_name": "King James Version"},
+    {"id": "WEB", "label": "WEB · World English Bible（现代公版 / 免 Key 直拉）", "full_name": "World English Bible"},
 ]
 
 BIBLE_VERSION_MAP: dict[str, dict[str, str]] = {v["id"]: v for v in BIBLE_VERSIONS}
+
+# Canonical English book name -> USFM 3-letter book code (for API.Bible / standard Bible APIs)
+BOOK_TO_USFM: dict[str, str] = {
+    # Old Testament (39)
+    "Genesis": "GEN",
+    "Exodus": "EXO",
+    "Leviticus": "LEV",
+    "Numbers": "NUM",
+    "Deuteronomy": "DEU",
+    "Joshua": "JOS",
+    "Judges": "JDG",
+    "Ruth": "RUT",
+    "1 Samuel": "1SA",
+    "2 Samuel": "2SA",
+    "1 Kings": "1KI",
+    "2 Kings": "2KI",
+    "1 Chronicles": "1CH",
+    "2 Chronicles": "2CH",
+    "Ezra": "EZR",
+    "Nehemiah": "NEH",
+    "Esther": "EST",
+    "Job": "JOB",
+    "Psalms": "PSA",
+    "Proverbs": "PRO",
+    "Ecclesiastes": "ECC",
+    "Song of Solomon": "SNG",
+    "Isaiah": "ISA",
+    "Jeremiah": "JER",
+    "Lamentations": "LAM",
+    "Ezekiel": "EZK",
+    "Daniel": "DAN",
+    "Hosea": "HOS",
+    "Joel": "JOL",
+    "Amos": "AMO",
+    "Obadiah": "OBA",
+    "Jonah": "JON",
+    "Micah": "MIC",
+    "Nahum": "NAM",
+    "Habakkuk": "HAB",
+    "Zephaniah": "ZEP",
+    "Haggai": "HAG",
+    "Zechariah": "ZEC",
+    "Malachi": "MAL",
+    # New Testament (27)
+    "Matthew": "MAT",
+    "Mark": "MRK",
+    "Luke": "LUK",
+    "John": "JHN",
+    "Acts": "ACT",
+    "Romans": "ROM",
+    "1 Corinthians": "1CO",
+    "2 Corinthians": "2CO",
+    "Galatians": "GAL",
+    "Ephesians": "EPH",
+    "Philippians": "PHP",
+    "Colossians": "COL",
+    "1 Thessalonians": "1TH",
+    "2 Thessalonians": "2TH",
+    "1 Timothy": "1TI",
+    "2 Timothy": "2TI",
+    "Titus": "TIT",
+    "Philemon": "PHM",
+    "Hebrews": "HEB",
+    "James": "JAS",
+    "1 Peter": "1PE",
+    "2 Peter": "2PE",
+    "1 John": "1JN",
+    "2 John": "2JN",
+    "3 John": "3JN",
+    "Jude": "JUD",
+    "Revelation": "REV",
+}
 
 # Canonical English book name -> list of Chinese (和合本 + common spoken variants) & English aliases
 _BOOK_ALIASES: list[tuple[str, list[str]]] = [
@@ -342,18 +420,112 @@ def index_preloaded_scripture(passage_text: str) -> dict[tuple[str, int, int], s
     return verses
 
 
+def to_usfm_passage_id(ref: BibleReference) -> str | None:
+    """Convert a normalized BibleReference into an API.Bible USFM passage ID (e.g. ROM.8.1-ROM.8.4)."""
+    usfm = BOOK_TO_USFM.get(ref.book)
+    if not usfm:
+        return None
+    v1 = ref.verse_start or 1
+    if ref.verse_start is None:
+        v2 = 3
+    elif ref.verse_end and ref.verse_end > v1:
+        v2 = min(ref.verse_end, v1 + 15)
+    else:
+        v2 = v1
+    if v2 > v1:
+        return f"{usfm}.{ref.chapter}.{v1}-{usfm}.{ref.chapter}.{v2}"
+    return f"{usfm}.{ref.chapter}.{v1}"
+
+
+def _format_numbered_passage(raw_text: str, ref: BibleReference | None, fallback_ref: str) -> tuple[str, str]:
+    """
+    Clean plain-text passage containing `[1] ... [2] ...` verse markers (from API.Bible or ESV API)
+    into `(card_text, preload_text)` where `preload_text` has one `[Book ch:v] text` line per verse.
+    """
+    cleaned = re.sub(r"[¶\u00b6]", "", raw_text or "")
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    if not cleaned:
+        return "", ""
+
+    parts = re.split(r"\[(\d{1,3})\]\s*", cleaned)
+    verses_found: list[tuple[int, str]] = []
+    if len(parts) >= 3:
+        for i in range(1, len(parts) - 1, 2):
+            v_num = int(parts[i])
+            body = parts[i + 1].strip()
+            if body:
+                verses_found.append((v_num, body))
+
+    if verses_found and ref is not None:
+        card_parts = [
+            f"[{v}] {body}" if len(verses_found) > 1 else body
+            for v, body in verses_found[:8]
+        ]
+        preload_lines = [
+            f"[{ref.book} {ref.chapter}:{v}] {body}"
+            for v, body in verses_found[:16]
+        ]
+        return " ".join(card_parts), "\n".join(preload_lines)
+
+    # Single verse without bracketed number
+    card_text = cleaned
+    ref_label = ref.canonical if ref else fallback_ref
+    preload_text = f"[{ref_label}] {cleaned}"
+    return card_text, preload_text
+
+
+def _classify_api_bible_version(entry: dict[str, Any]) -> tuple[str, int] | None:
+    """
+    Map an API.Bible `/v1/bibles` catalog record to `(canonical_version_id, priority_score)`.
+    Higher priority wins when multiple editions exist for the same translation.
+    """
+    abbr_local = str(entry.get("abbreviationLocal") or "").strip().upper()
+    abbr = str(entry.get("abbreviation") or "").strip().upper()
+    name = str(entry.get("name") or "").strip().lower()
+    bible_id = str(entry.get("id") or "").strip()
+
+    # Exact / primary checks first
+    if abbr_local == "NIV" or abbr in ("NIV", "NIV11", "NIV84") or "new international version" in name:
+        score = 100 if ("2011" in name or abbr == "NIV11") else 90
+        return ("NIV", score)
+    if abbr_local == "NLT" or abbr in ("NLT", "ENGNLT") or "new living translation" in name:
+        return ("NLT", 100)
+    if abbr_local == "ESV" or abbr in ("ESV", "ENGESV") or "english standard version" in name:
+        return ("ESV", 100)
+    if abbr_local.startswith("NASB") or abbr.startswith("NASB") or "new american standard" in name:
+        score = 100 if "2020" in name or "1995" in name else 90
+        return ("NASB", score)
+    if abbr_local == "NKJV" or abbr in ("NKJV", "ENGNKJV") or "new king james" in name:
+        return ("NKJV", 100)
+    if abbr_local == "BSB" or abbr == "BSB" or "berean standard bible" in name:
+        score = 100 if bible_id == "bba9f40183526463-01" else 90
+        return ("BSB", score)
+    if abbr_local == "KJV" or abbr == "ENGKJV":
+        score = 100 if bible_id.endswith("-01") else 90
+        return ("KJV", score)
+    if abbr_local in ("WEB", "WEBUS") or abbr in ("WEB", "ENGWEBUS"):
+        score = 100 if bible_id.endswith("-01") else 85
+        return ("WEB", score)
+    return None
+
+
 class ScriptureResolver:
     """
-    Resolves Bible references into authoritative English verses with 3-tier lookup:
+    Resolves Bible references into authoritative English verses with multi-tier lookup:
       1. Today's preloaded passage map (0ms, 100% verbatim ESV/NIV/etc. pasted by soundbooth)
       2. In-memory LRU cache (0ms for repeated mentions during a sermon)
-      3. Live async fetch: Crossway ESV API (if ESV_API_KEY set & ESV selected) -> bible-api.com (KJV/WEB)
+      3. Official Crossway ESV API (if ESV_API_KEY set & ESV selected)
+      4. Official API.Bible REST API (if API_BIBLE_KEY set & version enabled on user's app: NIV/NLT/NASB/NKJV/BSB/KJV/WEB)
+      5. Free public-domain fallback: bible-api.com (BSB / KJV / WEB)
     """
 
     def __init__(self) -> None:
         self.version: str = "ESV"
         self.preloaded_verses: dict[tuple[str, int, int], str] = {}
         self._cache: dict[tuple[str, str], dict[str, Any]] = {}
+        self._api_bible_catalog: dict[str, str] = {}
+        self._api_bible_catalog_key: str = ""
+        self._api_bible_catalog_ts: float = 0.0
 
     def configure(self, version: str = "ESV", passage_text: str = "") -> int:
         clean_ver = (version or "ESV").strip().upper()
@@ -382,14 +554,106 @@ class ScriptureResolver:
             "source": "preloaded",
         }
 
+    async def _get_api_bible_catalog(self, api_key: str) -> dict[str, str]:
+        """Discover all English translations currently enabled on this API.Bible key (cached 10 min)."""
+        now = time.monotonic()
+        if (
+            self._api_bible_catalog_key == api_key
+            and self._api_bible_catalog
+            and (now - self._api_bible_catalog_ts) < 600.0
+        ):
+            return self._api_bible_catalog
+
+        catalog: dict[str, str] = {}
+        scores: dict[str, int] = {}
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            resp = await client.get(
+                "https://rest.api.bible/v1/bibles",
+                headers={"api-key": api_key},
+                params={"language": "eng"},
+            )
+            if resp.status_code != 200:
+                logger.warning("API.Bible /v1/bibles returned HTTP %s", resp.status_code)
+                return catalog
+            items = resp.json().get("data") or []
+            for entry in items:
+                classified = _classify_api_bible_version(entry)
+                if not classified:
+                    continue
+                ver_id, score = classified
+                bible_id = str(entry.get("id") or "").strip()
+                if bible_id and score > scores.get(ver_id, -1):
+                    scores[ver_id] = score
+                    catalog[ver_id] = bible_id
+
+        self._api_bible_catalog = catalog
+        self._api_bible_catalog_key = api_key
+        self._api_bible_catalog_ts = now
+        logger.info("API.Bible catalog discovered: %s", sorted(catalog.keys()))
+        return catalog
+
+    async def _fetch_via_api_bible(
+        self, ref: BibleReference, ver: str, api_key: str
+    ) -> dict[str, Any] | None:
+        passage_id = to_usfm_passage_id(ref)
+        if not passage_id:
+            return None
+        catalog = await self._get_api_bible_catalog(api_key)
+        bible_id = catalog.get(ver)
+        if not bible_id:
+            return None
+
+        async with httpx.AsyncClient(timeout=6.0) as client:
+            resp = await client.get(
+                f"https://rest.api.bible/v1/bibles/{bible_id}/passages/{passage_id}",
+                headers={"api-key": api_key},
+                params={
+                    "content-type": "text",
+                    "include-notes": "false",
+                    "include-titles": "false",
+                    "include-chapter-numbers": "false",
+                    "include-verse-numbers": "true",
+                    "include-verse-spans": "false",
+                },
+            )
+            if resp.status_code != 200:
+                logger.warning("API.Bible passage %s (%s) returned HTTP %s", passage_id, ver, resp.status_code)
+                return None
+            payload = resp.json().get("data") or {}
+            raw_content = str(payload.get("content") or "")
+            card_text, preload_text = _format_numbered_passage(raw_content, ref, ref.query_ref)
+            if not card_text:
+                return None
+            return {
+                "reference": str(payload.get("reference") or ref.query_ref).strip(),
+                "version": ver,
+                "requested_version": ver,
+                "text": card_text,
+                "preload_text": preload_text,
+                "source": "api_bible",
+            }
+
     async def fetch_remote(self, ref_str: str, version: str | None = None) -> dict[str, Any]:
         ver = (version or self.version or "ESV").strip().upper()
         if ver not in BIBLE_VERSION_MAP:
             ver = "ESV"
 
-        # Normalize Chinese or English reference string
+        # Normalize Chinese or English reference string (including chapter-only English like "Romans 8")
         refs = extract_bible_references(ref_str, require_verse=False)
-        query_ref = refs[0].query_ref if refs else ref_str.strip()
+        parsed_ref: BibleReference | None = refs[0] if refs else None
+        if parsed_ref is None:
+            m_ch = re.match(
+                rf"^\s*(?P<book>{_EN_BOOK_PAT})\.?\s+(?P<ch>\d{{1,3}})\s*$",
+                ref_str.strip(),
+                re.IGNORECASE,
+            )
+            if m_ch:
+                book = _ALIAS_TO_BOOK.get(m_ch.group("book").strip().lower())
+                ch = int(m_ch.group("ch"))
+                if book and 1 <= ch <= 150:
+                    parsed_ref = BibleReference(book=book, chapter=ch)
+
+        query_ref = parsed_ref.query_ref if parsed_ref else ref_str.strip()
         if not query_ref:
             raise ValueError("请输入有效的圣经经文引用（例如 罗马书 8:1-4 或 Romans 8:1-4）")
 
@@ -417,22 +681,42 @@ class ScriptureResolver:
                     if resp.status_code == 200:
                         data = resp.json()
                         passages = data.get("passages") or []
-                        text = "\n".join(p.strip() for p in passages if p.strip()).strip()
-                        if text:
+                        raw_esv = "\n".join(p.strip() for p in passages if p.strip()).strip()
+                        card_text, preload_text = _format_numbered_passage(
+                            raw_esv, parsed_ref, data.get("canonical") or query_ref
+                        )
+                        if card_text:
                             result = {
                                 "reference": data.get("canonical") or query_ref,
                                 "version": "ESV",
-                                "text": text,
+                                "requested_version": "ESV",
+                                "text": card_text,
+                                "preload_text": preload_text,
                                 "source": "esv_api",
                             }
                             self._cache[cache_key] = result
                             return result
             except Exception as exc:
-                logger.warning("ESV API fetch failed, falling back to public Bible API: %s", exc)
+                logger.warning("ESV API fetch failed, trying next source: %s", exc)
 
-        # 2. Free public-domain fallback (bible-api.com: KJV for KJV/NKJV, WEB for modern English)
-        api_trans = "kjv" if ver in ("KJV", "NKJV") else "web"
-        api_label = "KJV" if api_trans == "kjv" else "WEB"
+        # 2. Official API.Bible REST API when API_BIBLE_KEY is configured & version is enabled
+        api_bible_key = os.getenv("API_BIBLE_KEY", "").strip()
+        if api_bible_key and parsed_ref is not None:
+            try:
+                res_ab = await self._fetch_via_api_bible(parsed_ref, ver, api_bible_key)
+                if res_ab:
+                    self._cache[cache_key] = res_ab
+                    return res_ab
+            except Exception as exc:
+                logger.warning("API.Bible fetch failed for %s (%s), falling back: %s", query_ref, ver, exc)
+
+        # 3. Free public-domain fallback (bible-api.com: BSB / KJV / WEB)
+        if ver == "BSB":
+            api_trans, api_label = "bsb", "BSB"
+        elif ver in ("KJV", "NKJV"):
+            api_trans, api_label = "kjv", "KJV"
+        else:
+            api_trans, api_label = "web", "WEB"
         from urllib.parse import quote
 
         url = f"https://bible-api.com/{quote(query_ref, safe='')}?translation={api_trans}"

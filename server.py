@@ -2541,6 +2541,7 @@ async def api_config(request: Request) -> JSONResponse:
             "has_env_dashscope_key": has_dashscope_key,
             "has_env_workspace_id": bool(os.getenv("DASHSCOPE_WORKSPACE_ID", "").strip()),
             "has_env_esv_key": bool(os.getenv("ESV_API_KEY", "").strip()),
+            "has_env_api_bible_key": bool(os.getenv("API_BIBLE_KEY", "").strip()),
             "default_model": DEFAULT_MODEL_ID,
             "default_direction": "zh-en",
             "default_bible_version": "ESV",
