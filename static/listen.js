@@ -1,4 +1,4 @@
-import { Pcm24kPlayer } from "/static/audio-player.js?v=4";
+import { Pcm24kPlayer } from "/static/audio-player.js?v=5";
 
 const PREFS_KEY = "sermon_listener_prefs_v2";
 const PIN_SESSION_KEY = "sermon_listener_pin";
@@ -137,6 +137,7 @@ const state = {
   roomPin: "",
   live: false,
   paused: false,
+  sessionId: 0,
   direction: "zh-en",
 
   audioEnabled: false,
@@ -146,8 +147,11 @@ const state = {
   fontSizeRem: 1.32,
   autoScroll: true,
 
-  speakingTurnId: null,
+  speakingTurnKey: null,
+  maxSpokenOrderIdx: -1,
   lastServerTurnId: null,
+  turnEpochSeq: 0,
+  activeKeyByTurn: new Map(),
   entriesByTurn: new Map(),
   turnOrder: [],
 };
@@ -389,7 +393,7 @@ async function enableAudioFromUserGesture() {
     updateAudioDockUI();
     registerMediaSessionHandlers();
     requestWakeLock();
-    if (running && state.lastServerTurnId && state.speakingTurnId === null) {
+    if (running && state.lastServerTurnId && state.speakingTurnKey === null) {
       setSpeakingTurn(state.lastServerTurnId);
     }
   } catch (err) {
@@ -491,24 +495,47 @@ function refreshLatestHighlight() {
 }
 
 function setSpeakingTurn(turnId) {
-  if (state.speakingTurnId === turnId) return;
-  state.speakingTurnId = turnId;
-  for (const [tid, entry] of state.entriesByTurn.entries()) {
-    entry.node.classList.toggle("speaking", turnId !== null && tid === turnId);
+  const resolvedKey =
+    turnId !== null && turnId !== undefined
+      ? state.activeKeyByTurn.get(Number(turnId)) || null
+      : null;
+
+  if (state.speakingTurnKey === resolvedKey) return;
+
+  if (resolvedKey !== null) {
+    const idx = state.turnOrder.indexOf(resolvedKey);
+    if (idx !== -1 && idx < state.maxSpokenOrderIdx) {
+      return;
+    }
+    if (idx !== -1) {
+      state.maxSpokenOrderIdx = idx;
+    }
+  }
+
+  state.speakingTurnKey = resolvedKey;
+  for (const [key, entry] of state.entriesByTurn.entries()) {
+    entry.node.classList.toggle("speaking", resolvedKey !== null && key === resolvedKey);
   }
 }
 
-function getOrCreateEntry(turnId, timeLabel = null) {
+function getOrCreateEntry(turnId, timeLabel = null, createIfFinalized = true) {
   const tid = Number(turnId);
-  if (state.entriesByTurn.has(tid)) {
-    return state.entriesByTurn.get(tid);
+  let key = state.activeKeyByTurn.get(tid);
+  if (key && state.entriesByTurn.has(key)) {
+    const existing = state.entriesByTurn.get(key);
+    if (!createIfFinalized || !existing.finalized) {
+      return existing;
+    }
   }
+
+  key = `${state.sessionId}:${tid}:${++state.turnEpochSeq}`;
+  state.activeKeyByTurn.set(tid, key);
 
   el.emptyPlaceholder.classList.add("hidden");
 
   const node = document.createElement("article");
   node.className = "caption-item";
-  node.dataset.turnId = String(tid);
+  node.dataset.turnId = String(key);
 
   const meta = document.createElement("div");
   meta.className = "caption-meta";
@@ -549,6 +576,7 @@ function getOrCreateEntry(turnId, timeLabel = null) {
   el.captionViewport.appendChild(node);
 
   const entry = {
+    turnKey: key,
     turnId: tid,
     node,
     badgeTextEl,
@@ -559,16 +587,17 @@ function getOrCreateEntry(turnId, timeLabel = null) {
     stashText: "",
     sourceText: "",
     sourceStash: "",
+    finalized: false,
   };
-  state.entriesByTurn.set(tid, entry);
-  state.turnOrder.push(tid);
+  state.entriesByTurn.set(key, entry);
+  state.turnOrder.push(key);
 
   while (state.turnOrder.length > 120) {
-    const oldestId = state.turnOrder.shift();
-    const oldEntry = state.entriesByTurn.get(oldestId);
+    const oldestKey = state.turnOrder.shift();
+    const oldEntry = state.entriesByTurn.get(oldestKey);
     if (oldEntry) {
       oldEntry.node.remove();
-      state.entriesByTurn.delete(oldestId);
+      state.entriesByTurn.delete(oldestKey);
     }
   }
 
@@ -587,8 +616,10 @@ function renderEntry(entry) {
 
 function clearCaptions() {
   state.entriesByTurn.clear();
+  state.activeKeyByTurn.clear();
   state.turnOrder = [];
-  state.speakingTurnId = null;
+  state.speakingTurnKey = null;
+  state.maxSpokenOrderIdx = -1;
   state.lastServerTurnId = null;
   el.captionViewport.innerHTML = "";
   el.captionViewport.appendChild(el.emptyPlaceholder);
@@ -628,6 +659,7 @@ function handleServerMessage(msg) {
     hidePinGate();
     state.live = Boolean(msg.live);
     state.paused = Boolean(msg.paused);
+    state.sessionId = Number(msg.session_id || 0);
     state.direction = msg.direction || "zh-en";
     maybeAutoSelectUiLanguageForDirection(state.direction);
     hydrateHistory(msg.history);
@@ -642,13 +674,24 @@ function handleServerMessage(msg) {
 
   if (msg.type === "session_state") {
     const wasLive = state.live;
+    const prevSessionId = state.sessionId;
+    const nextSessionId =
+      msg.session_id !== undefined ? Number(msg.session_id) : state.sessionId;
     state.live = Boolean(msg.live);
     state.paused = Boolean(msg.paused);
+    state.sessionId = nextSessionId;
     state.direction = msg.direction || state.direction;
     maybeAutoSelectUiLanguageForDirection(state.direction);
-    if (!wasLive && state.live) {
+    if ((!wasLive && state.live) || (state.live && nextSessionId !== prevSessionId)) {
       clearCaptions();
       renderScriptureCard(null);
+      if (state.audioEnabled && !state.audioMuted) {
+        player.resumeIfNeeded().then((ok) => {
+          state.needsAudioResume = !ok;
+          updateAudioPromptUI();
+          updateAudioDockUI();
+        });
+      }
     }
     if (state.paused || !state.live) {
       player.clearQueue();
@@ -701,11 +744,15 @@ function handleServerMessage(msg) {
   }
 
   if (msg.type === "turn_complete" && msg.turn_id !== undefined) {
-    const entry = state.entriesByTurn.get(Number(msg.turn_id));
-    if (entry && entry.stashText) {
-      entry.targetText = (entry.targetText + entry.stashText).trim();
-      entry.stashText = "";
-      renderEntry(entry);
+    const key = state.activeKeyByTurn.get(Number(msg.turn_id));
+    const entry = key ? state.entriesByTurn.get(key) : null;
+    if (entry) {
+      if (entry.stashText) {
+        entry.targetText = (entry.targetText + entry.stashText).trim();
+        entry.stashText = "";
+        renderEntry(entry);
+      }
+      entry.finalized = true;
     }
     return;
   }

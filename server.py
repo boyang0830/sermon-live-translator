@@ -946,6 +946,7 @@ class BroadcastHub:
 
         self.live: bool = False
         self.paused: bool = False
+        self.session_id: int = 0
         self.model: str = DEFAULT_MODEL_ID
         self.direction: str = "zh-en"
         self.transport: str = "webrtc"
@@ -1008,6 +1009,7 @@ class BroadcastHub:
             "type": "session_state",
             "live": self.live,
             "paused": self.paused,
+            "session_id": self.session_id,
             "direction": self.direction,
             "direction_label": dir_spec["label"],
             "target_lang_label": dir_spec["target_title"],
@@ -1187,6 +1189,7 @@ class BroadcastHub:
     ) -> None:
         self.live = True
         self.paused = False
+        self.session_id += 1
         self.model = model
         self.direction = direction if direction in DIRECTIONS else "zh-en"
         self.transport = transport

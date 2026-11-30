@@ -115,8 +115,11 @@ export class QwenWebRtcClient {
     this.remoteAudio = document.createElement("audio");
     this.remoteAudio.autoplay = true;
     this.remoteAudio.playsInline = true;
-    this.remoteAudio.volume = Math.min(1, Math.max(0, this.volume));
-    this.remoteAudio.muted = this.muted;
+    // IMPORTANT: Never set remoteAudio.muted = true — Chrome may throttle/pause decoding of
+    // muted detached WebRTC <audio> elements, starving createMediaStreamSource for /listen phones.
+    // Use volume = 0 to silence local soundbooth speakers while keeping full-level broadcast tap!
+    this.remoteAudio.muted = false;
+    this.remoteAudio.volume = this.muted ? 0 : Math.min(1, Math.max(0, this.volume));
     if (this.sinkId && typeof this.remoteAudio.setSinkId === "function") {
       try {
         await this.remoteAudio.setSinkId(this.sinkId);
@@ -641,14 +644,15 @@ export class QwenWebRtcClient {
   setVolume(value) {
     this.volume = Math.max(0, Math.min(1.5, Number(value)));
     if (this.remoteAudio) {
-      this.remoteAudio.volume = Math.min(1, this.volume);
+      this.remoteAudio.volume = this.muted ? 0 : Math.min(1, this.volume);
     }
   }
 
   setMuted(muted) {
     this.muted = Boolean(muted);
     if (this.remoteAudio) {
-      this.remoteAudio.muted = this.muted;
+      this.remoteAudio.muted = false;
+      this.remoteAudio.volume = this.muted ? 0 : Math.min(1, this.volume);
     }
   }
 

@@ -1,5 +1,5 @@
-import { Pcm24kPlayer } from "/static/audio-player.js?v=3";
-import { QwenWebRtcClient } from "/static/qwen-webrtc.js?v=4";
+import { Pcm24kPlayer } from "/static/audio-player.js?v=5";
+import { QwenWebRtcClient } from "/static/qwen-webrtc.js?v=5";
 
 const STORAGE_KEY = "sermon_live_translator_prefs_v6";
 const PREV_STORAGE_KEY = "sermon_live_translator_prefs_v5";
@@ -177,7 +177,12 @@ const state = {
   sourceCollapsed: false,
 
   activeAudioTurnId: null,
-  speakingTurnId: null,
+  speakingTurnKey: null,
+  sessionGen: 0,
+  turnEpochSeq: 0,
+  maxSpokenOrderIdx: -1,
+  activeTargetKeyByTurn: new Map(),
+  activeSourceKeyByTurn: new Map(),
   targetEntriesByTurn: new Map(),
   targetTurnOrder: [],
   sourceEntriesByTurn: new Map(),
@@ -579,19 +584,56 @@ async function refreshAudioDevices(requestPermission = false) {
   }
 }
 
-function setSpeakingTurn(turnId) {
-  if (state.speakingTurnId === turnId) return;
-  const prevTurnId = state.speakingTurnId;
-  state.speakingTurnId = turnId;
+function resolveTargetKey(rawTid, createIfFinalized = true) {
+  const tid = rawTid ?? state.fallbackTurnCounter;
+  let key = state.activeTargetKeyByTurn.get(tid);
+  if (!key || (createIfFinalized && state.targetEntriesByTurn.get(key)?.finalized)) {
+    key = `${state.sessionGen}:${tid}:${++state.turnEpochSeq}`;
+    state.activeTargetKeyByTurn.set(tid, key);
+  }
+  return key;
+}
 
-  if (prevTurnId !== null) {
-    const prevEntry = state.targetEntriesByTurn.get(prevTurnId);
+function resolveSourceKey(rawTid, createIfFinalized = true) {
+  const tid = rawTid ?? state.fallbackTurnCounter;
+  let key = state.activeSourceKeyByTurn.get(tid);
+  if (!key || (createIfFinalized && state.sourceEntriesByTurn.get(key)?.finalized)) {
+    key = `${state.sessionGen}:${tid}:${++state.turnEpochSeq}`;
+    state.activeSourceKeyByTurn.set(tid, key);
+  }
+  return key;
+}
+
+function setSpeakingTurn(turnId) {
+  const resolvedKey =
+    turnId !== null && turnId !== undefined
+      ? state.activeTargetKeyByTurn.get(turnId) || null
+      : null;
+
+  if (state.speakingTurnKey === resolvedKey) return;
+
+  if (resolvedKey !== null) {
+    const idx = state.targetTurnOrder.indexOf(resolvedKey);
+    // Keep speaking highlight strictly monotonic forward in time (never jump back up to old captions)
+    if (idx !== -1 && idx < state.maxSpokenOrderIdx) {
+      return;
+    }
+    if (idx !== -1) {
+      state.maxSpokenOrderIdx = idx;
+    }
+  }
+
+  const prevKey = state.speakingTurnKey;
+  state.speakingTurnKey = resolvedKey;
+
+  if (prevKey !== null) {
+    const prevEntry = state.targetEntriesByTurn.get(prevKey);
     if (prevEntry) {
       prevEntry.div.classList.remove("speaking");
     }
   }
 
-  if (turnId === null) {
+  if (resolvedKey === null) {
     for (const entry of state.targetEntriesByTurn.values()) {
       entry.div.classList.remove("speaking");
     }
@@ -599,7 +641,7 @@ function setSpeakingTurn(turnId) {
     return;
   }
 
-  const activeEntry = state.targetEntriesByTurn.get(turnId);
+  const activeEntry = state.targetEntriesByTurn.get(resolvedKey);
   if (activeEntry) {
     activeEntry.div.classList.add("speaking");
     activeEntry.div.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -607,18 +649,19 @@ function setSpeakingTurn(turnId) {
   renderFullscreenCaptions();
 }
 
-function ensureTargetEntry(tid) {
+function ensureTargetEntry(rawTid) {
   const spec = getDirectionSpec();
   const langTag = spec ? spec.target_lang_tag : "EN";
 
   el.targetEmptyState.classList.add("hidden");
 
-  let entry = state.targetEntriesByTurn.get(tid);
+  const key = resolveTargetKey(rawTid, true);
+  let entry = state.targetEntriesByTurn.get(key);
   if (!entry) {
     const time = nowTimeLabel();
     const div = document.createElement("div");
     div.className = "caption-entry receiving";
-    div.dataset.turnId = String(tid);
+    div.dataset.turnId = String(key);
 
     const meta = document.createElement("div");
     meta.className = "caption-meta";
@@ -648,7 +691,8 @@ function ensureTargetEntry(tid) {
     el.targetStream.appendChild(div);
 
     entry = {
-      turnId: tid,
+      turnKey: key,
+      turnId: rawTid,
       div,
       confirmedSpan,
       stashSpan,
@@ -658,10 +702,10 @@ function ensureTargetEntry(tid) {
       langTag,
       finalized: false,
     };
-    state.targetEntriesByTurn.set(tid, entry);
-    state.targetTurnOrder.push(tid);
+    state.targetEntriesByTurn.set(key, entry);
+    state.targetTurnOrder.push(key);
 
-    if (state.speakingTurnId === tid) {
+    if (state.speakingTurnKey === key) {
       div.classList.add("speaking");
     }
   }
@@ -692,13 +736,14 @@ function replaceTargetTranscript(turnId, confirmedText, stashText = "") {
   renderFullscreenCaptions();
 }
 
-function ensureSourceEntry(tid) {
+function ensureSourceEntry(rawTid) {
   const spec = getDirectionSpec();
   const langTag = spec ? spec.source_lang_tag : "ZH";
 
   el.sourceEmptyState.classList.add("hidden");
 
-  let entry = state.sourceEntriesByTurn.get(tid);
+  const key = resolveSourceKey(rawTid, true);
+  let entry = state.sourceEntriesByTurn.get(key);
   if (!entry) {
     const time = nowTimeLabel();
     const div = document.createElement("div");
@@ -717,7 +762,8 @@ function ensureSourceEntry(tid) {
     el.sourceStream.appendChild(div);
 
     entry = {
-      turnId: tid,
+      turnKey: key,
+      turnId: rawTid,
       div,
       confirmedSpan,
       stashSpan,
@@ -727,7 +773,7 @@ function ensureSourceEntry(tid) {
       langTag,
       finalized: false,
     };
-    state.sourceEntriesByTurn.set(tid, entry);
+    state.sourceEntriesByTurn.set(key, entry);
   }
   return entry;
 }
@@ -764,13 +810,17 @@ function persistWebRtcLogLine(logFile, speaker, text) {
 }
 
 function finalizeTurn(turnId, webrtcLogFile = null) {
-  const tids =
+  const srcKeys =
     turnId !== undefined && turnId !== null
-      ? [turnId]
-      : [...new Set([...state.sourceEntriesByTurn.keys(), ...state.targetEntriesByTurn.keys()])];
+      ? [state.activeSourceKeyByTurn.get(turnId)].filter(Boolean)
+      : [...state.sourceEntriesByTurn.keys()];
+  const tgtKeys =
+    turnId !== undefined && turnId !== null
+      ? [state.activeTargetKeyByTurn.get(turnId)].filter(Boolean)
+      : [...state.targetEntriesByTurn.keys()];
 
-  for (const tid of tids) {
-    const src = state.sourceEntriesByTurn.get(tid);
+  for (const key of srcKeys) {
+    const src = state.sourceEntriesByTurn.get(key);
     if (src && !src.finalized) {
       const fullSrc = `${src.text}${src.stash}`.trim();
       src.finalized = true;
@@ -787,8 +837,10 @@ function finalizeTurn(turnId, webrtcLogFile = null) {
         if (webrtcLogFile) persistWebRtcLogLine(webrtcLogFile, src.langTag, fullSrc);
       }
     }
+  }
 
-    const tgt = state.targetEntriesByTurn.get(tid);
+  for (const key of tgtKeys) {
+    const tgt = state.targetEntriesByTurn.get(key);
     if (tgt && !tgt.finalized) {
       const fullTgt = `${tgt.text}${tgt.stash}`.trim();
       tgt.finalized = true;
@@ -836,7 +888,7 @@ function renderFullscreenCaptions() {
   visibleEntries.forEach((entry, idx) => {
     const p = document.createElement("p");
     const isSpeakingLine =
-      state.speakingTurnId !== null && entry.turnId === state.speakingTurnId;
+      state.speakingTurnKey !== null && entry.turnKey === state.speakingTurnKey;
     const classes = ["fs-line"];
     if (idx === visibleEntries.length - 1) classes.push("latest");
     if (isSpeakingLine) classes.push("speaking");
@@ -1340,7 +1392,7 @@ function sendBroadcastJson(payload) {
 function sendBroadcastAudio(pcmBuffer, turnId, sampleRate = 24000) {
   const ws = state.broadcastWs;
   if (!ws || ws.readyState !== WebSocket.OPEN || !pcmBuffer) return;
-  if (state.broadcastInfo.listenerCount <= 0) return;
+  // Always forward to local BroadcastHub; server skips encoding when 0 listeners are connected
   // Pack 6-byte header: uint32 LE turnId + uint16 LE exact sampleRate + raw Int16 PCM
   const safeRate = Math.max(8000, Math.min(48000, Math.round(Number(sampleRate) || 24000)));
   const frame = new Uint8Array(6 + pcmBuffer.byteLength);
@@ -1483,6 +1535,14 @@ async function startQwenWebRtcSession() {
 async function startSession() {
   hideBanner();
   savePrefs();
+  // Start a fresh chronological turn namespace so restarted sessions NEVER overwrite or
+  // jump back to earlier turn_id=1 captions still on screen
+  finalizeTurn(null);
+  state.sessionGen += 1;
+  state.activeTargetKeyByTurn.clear();
+  state.activeSourceKeyByTurn.clear();
+  state.maxSpokenOrderIdx = -1;
+  setSpeakingTurn(null);
   if (el.apiKeyInput.value.trim()) {
     syncApiKeyWithServer("gemini", "save", el.apiKeyInput.value.trim());
   }
@@ -1723,8 +1783,11 @@ function clearCaptions() {
   state.targetEntriesByTurn.clear();
   state.targetTurnOrder = [];
   state.sourceEntriesByTurn.clear();
+  state.activeTargetKeyByTurn.clear();
+  state.activeSourceKeyByTurn.clear();
   state.transcriptHistory = [];
-  state.speakingTurnId = null;
+  state.speakingTurnKey = null;
+  state.maxSpokenOrderIdx = -1;
 
   el.targetStream.innerHTML = "";
   el.targetStream.appendChild(el.targetEmptyState);

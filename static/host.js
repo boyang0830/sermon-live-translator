@@ -1,4 +1,4 @@
-import { Pcm24kPlayer } from "/static/audio-player.js?v=4";
+import { Pcm24kPlayer } from "/static/audio-player.js?v=5";
 
 const PREFS_KEY = "sermon_mobile_host_prefs_v1";
 const FALLBACK_BIBLE_VERSIONS = [
@@ -86,6 +86,7 @@ const state = {
 
   listenUrl: `${window.location.origin}/listen`,
   roomPin: "",
+  sessionGen: 0,
   activeAudioTurnId: null,
   entriesByTurn: new Map(),
   turnOrder: [],
@@ -252,9 +253,9 @@ function releaseWakeLock() {
 }
 
 function renderCaptionLine(turnId, confirmed, stash = "", append = false) {
-  const tid = Number(turnId);
+  const key = `${state.sessionGen}:${Number(turnId)}`;
   el.captionEmpty.classList.add("hidden");
-  let entry = state.entriesByTurn.get(tid);
+  let entry = state.entriesByTurn.get(key);
   if (!entry) {
     const node = document.createElement("div");
     node.className = "cap-line";
@@ -265,8 +266,8 @@ function renderCaptionLine(turnId, confirmed, stash = "", append = false) {
     node.appendChild(sSpan);
     el.captionFeed.appendChild(node);
     entry = { node, cSpan, sSpan, text: "", stash: "" };
-    state.entriesByTurn.set(tid, entry);
-    state.turnOrder.push(tid);
+    state.entriesByTurn.set(key, entry);
+    state.turnOrder.push(key);
     while (state.turnOrder.length > 40) {
       const oldest = state.turnOrder.shift();
       const old = state.entriesByTurn.get(oldest);
@@ -276,7 +277,7 @@ function renderCaptionLine(turnId, confirmed, stash = "", append = false) {
       }
     }
     for (const [id, item] of state.entriesByTurn.entries()) {
-      item.node.classList.toggle("latest", id === tid);
+      item.node.classList.toggle("latest", id === key);
     }
   }
   if (append) {
@@ -371,6 +372,7 @@ async function stopMicCapture() {
 async function startBroadcast() {
   showAlert("");
   savePrefs();
+  state.sessionGen += 1;
 
   if (el.monitorAudioToggle.checked) {
     await player.ensureReady();
@@ -457,7 +459,7 @@ async function startBroadcast() {
     } else if (msg.type === "output_transcript_replace" && msg.turn_id !== undefined) {
       renderCaptionLine(msg.turn_id, msg.text, msg.stash || "", false);
     } else if (msg.type === "turn_complete" && msg.turn_id !== undefined) {
-      const entry = state.entriesByTurn.get(Number(msg.turn_id));
+      const entry = state.entriesByTurn.get(`${state.sessionGen}:${Number(msg.turn_id)}`);
       if (entry && entry.stash) {
         entry.text = (entry.text + entry.stash).trim();
         entry.stash = "";

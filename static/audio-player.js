@@ -92,6 +92,8 @@ export class Pcm24kPlayer {
     this._lastActiveAudioMs = 0;
     this._rafId = null;
     this._holdTimer = null;
+    this._lastClockTime = -1;
+    this._clockStuckSinceMs = 0;
   }
 
   _prepareKeepAliveElement() {
@@ -170,12 +172,26 @@ export class Pcm24kPlayer {
     // and keepalive <audio>.play() ALL SYNCHRONOUSLY inside the user tap before ANY `await`!
     this._activatePlaybackAudioSession();
 
+    // If a previous AudioContext is closed or stuck interrupted, recreate it cleanly inside the user tap
+    if (this.ctx && (this.ctx.state === "closed" || this.ctx.state === "interrupted")) {
+      try {
+        this.ctx.close().catch(() => {});
+      } catch {
+        // Ignore
+      }
+      this.ctx = null;
+      this.gainNode = null;
+      this.nextStartTime = 0;
+    }
+
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       this.ctx = new AudioCtx();
       this.gainNode = this.ctx.createGain();
       this.gainNode.gain.value = this.muted ? 0 : this.volume;
       this.gainNode.connect(this.ctx.destination);
+      this._lastClockTime = -1;
+      this._clockStuckSinceMs = 0;
 
       this.ctx.onstatechange = () => {
         const st = this.ctx ? this.ctx.state : "closed";
@@ -394,6 +410,23 @@ export class Pcm24kPlayer {
     }
 
     const now = this.ctx.currentTime;
+    // Detect frozen WebKit AudioContext clock (iOS Safari occasionally reports "running"
+    // after lock-screen interruption while currentTime stays frozen, silently dropping audio)
+    if (now === this._lastClockTime) {
+      if (this._clockStuckSinceMs === 0) {
+        this._clockStuckSinceMs = performance.now();
+      } else if (performance.now() - this._clockStuckSinceMs > 1600) {
+        this._clockStuckSinceMs = 0;
+        this.nextStartTime = now + this.lookaheadSeconds;
+        this.ctx.resume().catch(() => {});
+        this.onStateChange?.("interrupted");
+        return;
+      }
+    } else {
+      this._lastClockTime = now;
+      this._clockStuckSinceMs = 0;
+    }
+
     // Soft catch-up guard: if mobile backlog exceeds maxBufferSeconds, skip this packet cleanly
     // instead of stopping currently playing words mid-syllable!
     if (this.nextStartTime - now > this.maxBufferSeconds) {
