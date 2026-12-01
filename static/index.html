@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>教会主日同声传译台 · Sermon Live Translator</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
-  <link rel="stylesheet" href="/static/styles.css?v=6" />
+  <link rel="stylesheet" href="/static/styles.css?v=7" />
 </head>
 <body>
   <header class="topbar">
@@ -31,6 +31,9 @@
         <span class="metric-label">估算费用</span>
         <span class="metric-value" id="costDisplay">¥0.000</span>
       </div>
+      <button type="button" class="btn btn-ghost" id="updateAppBtn" title="检查并一键更新到最新版">
+        检查更新
+      </button>
       <button type="button" class="btn btn-ghost" id="fullscreenBtn" title="打开全屏同传字幕模式（适合投屏）">
         全屏字幕
       </button>
@@ -43,6 +46,51 @@
   <main class="workspace">
     <!-- Left Column: Soundbooth Controls & Audio Routing -->
     <aside class="control-panel">
+      <!-- First-Run Zero-Config API Key Onboarding Card (shown automatically when no API key is configured) -->
+      <section class="card onboarding-card hidden" id="onboardingCard" aria-label="首次使用快捷配置">
+        <div class="card-header">
+          <h2>👋 首次使用 · 填入 API Key 即可开播</h2>
+          <button type="button" class="btn btn-sm btn-ghost" id="dismissOnboardingBtn" title="稍后在高级设置中填写">
+            稍后 ×
+          </button>
+        </div>
+        <p class="onboarding-desc">
+          至少填入以下任意一个 API Key（会自动永久记住到本地 <code>.env</code>，以后双击桌面图标即可直接使用）：
+        </p>
+        <div class="field">
+          <label for="onboardingDashscopeKey">阿里云百炼 API Key（Qwen3.8 · 支持声音克隆）</label>
+          <input
+            type="password"
+            id="onboardingDashscopeKey"
+            autocomplete="off"
+            placeholder="sk-..."
+          />
+        </div>
+        <div class="field">
+          <label for="onboardingWorkspaceId">阿里云百炼业务空间 ID（可选 · 仅 Qwen WebRTC 极速模式需要）</label>
+          <input
+            type="text"
+            id="onboardingWorkspaceId"
+            autocomplete="off"
+            placeholder="llm-...（留空则自动使用普通 WebSocket 模式）"
+          />
+        </div>
+        <div class="field">
+          <label for="onboardingGeminiKey">Google Gemini API Key（Gemini 3.5 · 直连免空间 ID）</label>
+          <input
+            type="password"
+            id="onboardingGeminiKey"
+            autocomplete="off"
+            placeholder="AIza..."
+          />
+        </div>
+        <div class="onboarding-actions">
+          <button type="button" class="btn btn-primary" id="saveOnboardingKeysBtn">
+            保存并开始使用
+          </button>
+        </div>
+      </section>
+
       <section class="card">
         <div class="card-header">
           <h2>音控主开关</h2>
@@ -520,6 +568,6 @@
     </div>
   </div>
 
-  <script type="module" src="/static/app.js?v=13"></script>
+  <script type="module" src="/static/app.js?v=14"></script>
 </body>
 </html>

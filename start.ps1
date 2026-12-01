@@ -1,6 +1,19 @@
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
+function Find-Uv {
+    $candidates = @(
+        (Join-Path $env:USERPROFILE ".local\bin\uv.exe"),
+        (Join-Path $env:USERPROFILE ".cargo\bin\uv.exe")
+    )
+    $cmd = Get-Command uv -ErrorAction SilentlyContinue
+    if ($cmd -and $cmd.Source) { $candidates = @($cmd.Source) + $candidates }
+    foreach ($p in ($candidates | Select-Object -Unique)) {
+        if ($p -and (Test-Path $p)) { return $p }
+    }
+    return $null
+}
+
 function Find-RealPython {
     $candidates = @()
     foreach ($cmdName in @("python", "python3")) {
@@ -29,16 +42,23 @@ function Find-RealPython {
 }
 
 if (-not (Test-Path ".venv\Scripts\python.exe")) {
-    $pyExe = Find-RealPython
-    if (-not $pyExe) {
-        Write-Host "ERROR: Python 3.11+ was not found." -ForegroundColor Red
-        Write-Host "Please run the one-line Windows installer or install Python 3.12 from https://www.python.org/downloads/" -ForegroundColor Yellow
-        exit 1
+    $uvExe = Find-Uv
+    if ($uvExe) {
+        Write-Host "Creating Python 3.12 virtual environment using uv..."
+        & $uvExe venv --python 3.12 .venv
+        & $uvExe pip install --python .venv\Scripts\python.exe -r requirements.txt
+    } else {
+        $pyExe = Find-RealPython
+        if (-not $pyExe) {
+            Write-Host "ERROR: Python 3.11+ was not found." -ForegroundColor Red
+            Write-Host "Please run the one-line Windows installer or install Python 3.12 from https://www.python.org/downloads/" -ForegroundColor Yellow
+            exit 1
+        }
+        Write-Host "Creating Python virtual environment using $pyExe ..."
+        & $pyExe -m venv .venv
+        & .\.venv\Scripts\python.exe -m pip install --upgrade pip
+        & .\.venv\Scripts\pip.exe install -r requirements.txt
     }
-    Write-Host "Creating Python virtual environment using $pyExe ..."
-    & $pyExe -m venv .venv
-    & .\.venv\Scripts\python.exe -m pip install --upgrade pip
-    & .\.venv\Scripts\pip.exe install -r requirements.txt
 }
 
 if (-not (Test-Path ".env")) {
@@ -46,17 +66,23 @@ if (-not (Test-Path ".env")) {
     Write-Host "Created .env from .env.example. You can enter API keys directly in the web UI."
 }
 
-# Read HOST / PORT from .env if present
-$envHost = "0.0.0.0"
-$envPort = "8765"
-if (Test-Path ".env") {
-    Get-Content ".env" | ForEach-Object {
-        if ($_ -match "^\s*HOST\s*=\s*(.+?)\s*$") { $envHost = $Matches[1] }
-        if ($_ -match "^\s*PORT\s*=\s*(.+?)\s*$") { $envPort = $Matches[1] }
+function Get-HostPort {
+    $h = "0.0.0.0"
+    $p = "8765"
+    if (Test-Path ".env") {
+        Get-Content ".env" | ForEach-Object {
+            if ($_ -match "^\s*HOST\s*=\s*(.+?)\s*$") { $h = $Matches[1] }
+            if ($_ -match "^\s*PORT\s*=\s*(.+?)\s*$") { $p = $Matches[1] }
+        }
     }
+    if ($env:HOST) { $h = $env:HOST }
+    if ($env:PORT) { $p = $env:PORT }
+    return @($h, $p)
 }
-if ($env:HOST) { $envHost = $env:HOST }
-if ($env:PORT) { $envPort = $env:PORT }
+
+$hp = Get-HostPort
+$envHost = $hp[0]
+$envPort = $hp[1]
 
 $lanIp = "127.0.0.1"
 try {
@@ -75,7 +101,7 @@ Write-Host "  (Use Chrome or Edge for full audio output routing support)"
 Write-Host "  Press Ctrl+C in this window to stop the server."
 Write-Host "================================================================" -ForegroundColor Cyan
 
-# Auto-open Chrome or Edge after a short delay so soundbooth volunteers do not need to type URLs
+# Auto-open Chrome or Edge on initial launch only
 Start-Job -ScriptBlock {
     param($url)
     Start-Sleep -Seconds 2
@@ -95,4 +121,20 @@ Start-Job -ScriptBlock {
     Start-Process $url
 } -ArgumentList $consoleUrl | Out-Null
 
-& .\.venv\Scripts\uvicorn.exe server:app --host $envHost --port $envPort
+$env:SERMON_SUPERVISED = "1"
+
+while ($true) {
+    $hp = Get-HostPort
+    $envHost = $hp[0]
+    $envPort = $hp[1]
+    & .\.venv\Scripts\uvicorn.exe server:app --host $envHost --port $envPort
+    $rc = $LASTEXITCODE
+    if ($rc -eq 42) {
+        Write-Host ""
+        Write-Host "[Sermon Live Translator] Update applied - restarting server automatically..." -ForegroundColor Green
+        Write-Host ""
+        Start-Sleep -Seconds 1
+        continue
+    }
+    exit $rc
+}

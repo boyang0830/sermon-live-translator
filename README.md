@@ -129,10 +129,12 @@ flowchart LR
 - **Python**：3.11 或更高版本
 - **浏览器**：推荐使用 **Google Chrome** 或 **Microsoft Edge**（仅 Chromium 系浏览器完整支持 `AudioWorklet` + `setSinkId` 独立音频输出设备路由）
 
-### 安装与启动
+### 安装与启动（全新电脑零配置一键安装）
+
+> 无需提前安装 Python、Git、Homebrew 或 Xcode，也无需手动编辑 `.env`。首次打开网页会弹出 **API Key 快捷引导卡片**，粘贴即可开播，顶栏还内置 **「检查更新 / 一键更新」** 按钮。
 
 #### macOS（全新 Mac 一行命令全自动安装，兼容 Apple Silicon 与 Intel）
-打开 **终端（Terminal）**，粘贴运行下面这一行命令即可自动完成 **Python 3.11+ 检查 + 代码拉取 + 全部依赖 + 对应芯片版 `cloudflared`（5G 穿透）+ 桌面双击启动图标** 的安装：
+打开 **终端（Terminal）**，粘贴运行下面这一行命令即可自动完成 **`uv` + 独立便携 Python 3.12 + 全部依赖 + `cloudflared`（5G 穿透）+ 自动检测安装虚拟声卡 BlackHole 2ch（免重启）+ 桌面双击启动图标 + 自动弹出浏览器**：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/boyang0830/sermon-live-translator/main/install-macos.sh | bash
@@ -140,16 +142,16 @@ curl -fsSL https://raw.githubusercontent.com/boyang0830/sermon-live-translator/m
 
 安装完成后，以后每次只需**双击桌面上的 `Sermon Live Translator.command` 图标**（或在项目目录运行 `./start.sh`），会自动启动服务并打开 Chrome / Edge 音控台。
 
-*(也可手动克隆安装：`git clone https://github.com/boyang0830/sermon-live-translator.git && cd sermon-live-translator && ./start.sh`)*
-
 #### Windows 10 / 11（全新电脑一行命令全自动安装）
-按 **`Win + X`** 打开 **终端（PowerShell）**，粘贴运行下面这一行命令即可自动完成 **Python 3.12 + Git + 全部依赖 + `cloudflared`（5G 穿透）+ 桌面快捷方式** 的安装：
+按 **`Win + X`** 打开 **终端（PowerShell）**，粘贴运行下面这一行命令即可自动完成 **`uv` + 独立便携 Python 3.12 + 全部依赖 + `cloudflared`（5G 穿透）+ 自动放行局域网 8765 端口防火墙 + 自动检测安装虚拟声卡 VB-Cable + 桌面快捷方式 + 自动启动**：
 
 ```powershell
 irm https://raw.githubusercontent.com/boyang0830/sermon-live-translator/main/install-windows.ps1 | iex
 ```
 
-安装完成后，以后每次只需**双击桌面上的 `Sermon Live Translator` 图标**（或项目目录中的 `start.bat`），会自动启动服务并打开 Chrome / Edge 音控台（首次弹窗请点击 Windows 防火墙「允许访问」以支持局域网手机扫码）。
+安装完成后，以后每次只需**双击桌面上的 `Sermon Live Translator` 图标**（或项目目录中的 `start.bat`），会自动启动服务并打开 Chrome / Edge 音控台。
+
+*(说明：若现场只使用 USB 调音台 / 麦克风收音、不需要电脑内录 YouTube/Zoom 音频，安装脚本询问是否安装虚拟声卡时输入 `n` 即可跳过。)*
 
 `start.sh` 会自动完成以下工作：
 1. 若 `.venv/` 不存在，自动创建 Python 虚拟环境并安装 `requirements.txt` 中的依赖；

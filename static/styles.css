@@ -1192,6 +1192,35 @@ body.is-resizing {
   line-height: 1.5;
 }
 
+.onboarding-card {
+  border: 1.5px solid var(--accent);
+  background: linear-gradient(180deg, rgba(76, 141, 255, 0.12), var(--panel));
+  box-shadow: 0 0 0 3px rgba(76, 141, 255, 0.12);
+}
+
+.onboarding-desc {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.onboarding-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.onboarding-actions .btn-primary {
+  width: 100%;
+}
+
+.btn-update-available {
+  border-color: var(--accent);
+  background: rgba(76, 141, 255, 0.18);
+  color: var(--text);
+}
+
 @media (max-width: 980px) {
   .workspace {
     grid-template-columns: 1fr;

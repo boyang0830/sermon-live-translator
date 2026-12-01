@@ -108,7 +108,15 @@ const el = {
   clearCaptionsBtn: document.getElementById("clearCaptionsBtn"),
 
   themeToggleBtn: document.getElementById("themeToggleBtn"),
+  updateAppBtn: document.getElementById("updateAppBtn"),
   fullscreenBtn: document.getElementById("fullscreenBtn"),
+
+  onboardingCard: document.getElementById("onboardingCard"),
+  dismissOnboardingBtn: document.getElementById("dismissOnboardingBtn"),
+  onboardingDashscopeKey: document.getElementById("onboardingDashscopeKey"),
+  onboardingWorkspaceId: document.getElementById("onboardingWorkspaceId"),
+  onboardingGeminiKey: document.getElementById("onboardingGeminiKey"),
+  saveOnboardingKeysBtn: document.getElementById("saveOnboardingKeysBtn"),
   fullscreenOverlay: document.getElementById("fullscreenOverlay"),
   fullscreenCaptions: document.getElementById("fullscreenCaptions"),
   fsTitle: document.getElementById("fsTitle"),
@@ -442,12 +450,168 @@ async function syncApiKeyWithServer(provider, action, apiKey = "") {
       if (state.serverConfig) {
         state.serverConfig.has_env_gemini_key = data.has_env_gemini_key;
         state.serverConfig.has_env_dashscope_key = data.has_env_dashscope_key;
+        if (data.has_env_workspace_id !== undefined) {
+          state.serverConfig.has_env_workspace_id = data.has_env_workspace_id;
+        }
       }
     }
   } catch (err) {
     console.warn("Failed to sync API key with local server:", err);
   }
   refreshApiKeyHints();
+  refreshOnboardingCard();
+}
+
+function refreshOnboardingCard() {
+  if (!el.onboardingCard) return;
+  const cfg = state.serverConfig || {};
+  const hasAnyKey = Boolean(
+    cfg.has_env_dashscope_key ||
+      cfg.has_env_gemini_key ||
+      el.dashscopeApiKeyInput?.value.trim() ||
+      el.apiKeyInput?.value.trim()
+  );
+  el.onboardingCard.classList.toggle("hidden", hasAnyKey);
+}
+
+async function handleSaveOnboardingKeys() {
+  const dashKey = (el.onboardingDashscopeKey?.value || "").trim();
+  const wsId = (el.onboardingWorkspaceId?.value || "").trim();
+  const gemKey = (el.onboardingGeminiKey?.value || "").trim();
+
+  if (!dashKey && !gemKey) {
+    showBanner("请至少填入一个 API Key（阿里云百炼或 Google Gemini）后再点击保存。");
+    return;
+  }
+
+  if (el.saveOnboardingKeysBtn) {
+    el.saveOnboardingKeysBtn.disabled = true;
+    el.saveOnboardingKeysBtn.textContent = "正在保存...";
+  }
+  try {
+    if (dashKey) {
+      el.dashscopeApiKeyInput.value = dashKey;
+      await syncApiKeyWithServer("dashscope", "save", dashKey);
+    }
+    if (wsId) {
+      el.dashscopeWorkspaceInput.value = wsId;
+      await syncApiKeyWithServer("workspace_id", "save", wsId);
+      if (el.workspaceHelp) {
+        el.workspaceHelp.textContent = "已保存业务空间 ID 至本地 .env。";
+      }
+    }
+    if (gemKey) {
+      el.apiKeyInput.value = gemKey;
+      await syncApiKeyWithServer("gemini", "save", gemKey);
+    }
+
+    // Smart-select the model matching the key the user just configured
+    if (gemKey && !dashKey) {
+      el.modelSelect.value = "gemini-3.5-live-translate-preview";
+    } else if (dashKey && !wsId && !state.serverConfig?.has_env_workspace_id) {
+      el.modelSelect.value = "qwen3.8-livetranslate-flash-realtime";
+      if (el.qwenTransportSelect) {
+        el.qwenTransportSelect.value = "websocket";
+      }
+    }
+    updateModelUI();
+    savePrefs();
+    refreshOnboardingCard();
+    if (el.onboardingCard) el.onboardingCard.classList.add("hidden");
+    showBanner("✅ API Key 已永久记住！现在直接点击「开始实时翻译」即可使用。", "info");
+  } finally {
+    if (el.saveOnboardingKeysBtn) {
+      el.saveOnboardingKeysBtn.disabled = false;
+      el.saveOnboardingKeysBtn.textContent = "保存并开始使用";
+    }
+  }
+}
+
+async function checkAppUpdate(silent = true) {
+  if (!el.updateAppBtn) return null;
+  try {
+    const res = await fetch("/api/system/update-status");
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (data.update_available === true) {
+      el.updateAppBtn.textContent = "有新版本 · 更新";
+      el.updateAppBtn.classList.add("btn-update-available");
+      el.updateAppBtn.title = `发现新版本 (${data.latest_sha || "latest"})${
+        data.latest_message ? `：${data.latest_message}` : ""
+      }，点击一键更新`;
+    } else if (!silent) {
+      el.updateAppBtn.classList.remove("btn-update-available");
+      el.updateAppBtn.textContent = "检查更新";
+    }
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+async function waitForServerReload() {
+  const deadline = Date.now() + 35000;
+  await new Promise((r) => setTimeout(r, 1500));
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch("/api/health", { cache: "no-store" });
+      if (res.ok) {
+        window.location.reload();
+        return;
+      }
+    } catch {
+      // Server still restarting
+    }
+    await new Promise((r) => setTimeout(r, 1200));
+  }
+  showBanner("更新完成，但自动重连超时，请手动刷新页面。", "info");
+}
+
+async function handleOneClickUpdate() {
+  if (!el.updateAppBtn) return;
+  if (state.running) {
+    showBanner("请先点击「停止」结束当前实时翻译，再执行一键更新。");
+    return;
+  }
+  el.updateAppBtn.disabled = true;
+  const prevLabel = el.updateAppBtn.textContent;
+  el.updateAppBtn.textContent = "更新中...";
+  try {
+    const res = await fetch("/api/system/update", { method: "POST" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showBanner(`一键更新失败：${data.error || `HTTP ${res.status}`}`);
+      el.updateAppBtn.textContent = prevLabel;
+      el.updateAppBtn.disabled = false;
+      return;
+    }
+    if (data.status === "up_to_date") {
+      showBanner(data.message || "当前已是最新版本。", "info");
+      el.updateAppBtn.classList.remove("btn-update-available");
+      el.updateAppBtn.textContent = "已是最新";
+      setTimeout(() => {
+        if (el.updateAppBtn) {
+          el.updateAppBtn.textContent = "检查更新";
+          el.updateAppBtn.disabled = false;
+        }
+      }, 3000);
+      return;
+    }
+    if (data.status === "restarting") {
+      showBanner("✅ 更新已下载完成，正在自动重启本地服务并刷新页面...", "info");
+      el.updateAppBtn.textContent = "重启中...";
+      await waitForServerReload();
+      return;
+    }
+    showBanner(data.message || "✅ 更新完成，请重启本地服务以生效。", "info");
+    el.updateAppBtn.classList.remove("btn-update-available");
+    el.updateAppBtn.textContent = "已更新";
+    el.updateAppBtn.disabled = false;
+  } catch (err) {
+    showBanner(`一键更新请求异常：${err.message}`);
+    el.updateAppBtn.textContent = prevLabel;
+    el.updateAppBtn.disabled = false;
+  }
 }
 
 function updateModelUI() {
@@ -1968,6 +2132,7 @@ async function init() {
     prefs.compressionTarget || cfg.defaults.compression_target_tokens;
 
   refreshApiKeyHints();
+  refreshOnboardingCard();
 
   if (cfg.has_env_workspace_id && el.workspaceHelp) {
     el.workspaceHelp.textContent =
@@ -1975,6 +2140,12 @@ async function init() {
   }
 
   const activeSpec = getSelectedModelSpec();
+  const hasAnyKey = Boolean(
+    cfg.has_env_dashscope_key ||
+      cfg.has_env_gemini_key ||
+      el.dashscopeApiKeyInput.value.trim() ||
+      el.apiKeyInput.value.trim()
+  );
   const needsKey =
     (activeSpec?.provider === "dashscope" &&
       !cfg.has_env_dashscope_key &&
@@ -1987,7 +2158,9 @@ async function init() {
     el.qwenTransportSelect.value === "webrtc" &&
     !cfg.has_env_workspace_id &&
     !el.dashscopeWorkspaceInput.value.trim();
-  if (needsKey || needsWorkspace) {
+  // When no keys exist at all, the prominent top onboarding card guides setup cleanly;
+  // only auto-expand advanced details if one key exists but the currently selected model lacks its key/workspace.
+  if (hasAnyKey && (needsKey || needsWorkspace)) {
     document.getElementById("advancedDetails").open = true;
   }
 
@@ -2144,6 +2317,12 @@ async function init() {
     savePrefs();
   });
 
+  el.updateAppBtn?.addEventListener("click", handleOneClickUpdate);
+  el.saveOnboardingKeysBtn?.addEventListener("click", handleSaveOnboardingKeys);
+  el.dismissOnboardingBtn?.addEventListener("click", () => {
+    el.onboardingCard?.classList.add("hidden");
+  });
+
   el.fullscreenBtn.addEventListener("click", () => {
     el.fullscreenOverlay.classList.remove("hidden");
     renderFullscreenCaptions();
@@ -2191,6 +2370,7 @@ async function init() {
   await refreshBroadcastStatus();
   clearInterval(state.broadcastPollTimer);
   state.broadcastPollTimer = setInterval(refreshBroadcastStatus, 4000);
+  checkAppUpdate(true);
 }
 
 init().catch((err) => {

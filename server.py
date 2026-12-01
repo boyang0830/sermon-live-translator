@@ -23,7 +23,11 @@ import re
 import shutil
 import socket
 import struct
+import subprocess
+import sys
+import tempfile
 import time
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -3060,6 +3064,8 @@ async def api_keys(request: Request) -> JSONResponse:
     key_map = {
         "gemini": "GEMINI_API_KEY",
         "dashscope": "DASHSCOPE_API_KEY",
+        "workspace_id": "DASHSCOPE_WORKSPACE_ID",
+        "api_bible": "API_BIBLE_KEY",
     }
     if provider not in key_map:
         return JSONResponse({"error": "不支持的 provider"}, status_code=400)
@@ -3072,11 +3078,13 @@ async def api_keys(request: Request) -> JSONResponse:
     else:
         api_key = (payload.get("api_key") or "").strip()
         if not api_key:
-            return JSONResponse({"error": "API Key 不能为空"}, status_code=400)
+            return JSONResponse({"error": "配置值不能为空"}, status_code=400)
         update_env_var(env_key_name, api_key)
 
     gemini_val = os.getenv("GEMINI_API_KEY", "").strip()
     dashscope_val = os.getenv("DASHSCOPE_API_KEY", "").strip()
+    workspace_val = os.getenv("DASHSCOPE_WORKSPACE_ID", "").strip()
+    api_bible_val = os.getenv("API_BIBLE_KEY", "").strip()
     return JSONResponse(
         {
             "status": "ok",
@@ -3088,6 +3096,8 @@ async def api_keys(request: Request) -> JSONResponse:
             "has_env_dashscope_key": bool(
                 dashscope_val and dashscope_val != "your_dashscope_api_key_here"
             ),
+            "has_env_workspace_id": bool(workspace_val),
+            "has_env_api_bible_key": bool(api_bible_val),
         }
     )
 
@@ -3391,6 +3401,241 @@ async def api_scripture_clear(request: Request) -> JSONResponse:
     return JSONResponse({"status": "ok"})
 
 
+GITHUB_REPO_OWNER = "boyang0830"
+GITHUB_REPO_NAME = "sermon-live-translator"
+GITHUB_MAIN_ZIP_URL = (
+    f"https://github.com/{GITHUB_REPO_OWNER}/{GITHUB_REPO_NAME}/archive/refs/heads/main.zip"
+)
+GITHUB_LATEST_COMMIT_API = (
+    f"https://api.github.com/repos/{GITHUB_REPO_OWNER}/{GITHUB_REPO_NAME}/commits/main"
+)
+_UPDATE_PRESERVE_NAMES = frozenset(
+    {".env", ".venv", "logs", ".git", "__pycache__", ".pytest_cache"}
+)
+
+
+def _get_local_git_sha(base_dir: Path) -> str | None:
+    if not (base_dir / ".git").exists() or not shutil.which("git"):
+        return None
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(base_dir), "rev-parse", "--short", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if proc.returncode == 0:
+            sha = proc.stdout.strip()
+            return sha or None
+    except Exception:
+        pass
+    return None
+
+
+def _file_sha256(path: Path) -> str:
+    if not path.exists():
+        return ""
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _apply_zip_bytes_update(zip_bytes: bytes, base_dir: Path) -> int:
+    """Extract GitHub archive ZIP over base_dir while preserving local .env, .venv, logs, .git."""
+    copied = 0
+    with tempfile.TemporaryDirectory(prefix="sermon-update-") as tmp:
+        tmp_path = Path(tmp)
+        with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+            zf.extractall(tmp_path)
+        roots = [p for p in tmp_path.iterdir() if p.is_dir()]
+        src_root = roots[0] if len(roots) == 1 else tmp_path
+        for item in src_root.iterdir():
+            if item.name in _UPDATE_PRESERVE_NAMES:
+                continue
+            dest = base_dir / item.name
+            if item.is_dir():
+                shutil.copytree(item, dest, dirs_exist_ok=True)
+            else:
+                shutil.copy2(item, dest)
+            copied += 1
+    return copied
+
+
+def _find_uv_binary() -> str | None:
+    candidates = [
+        shutil.which("uv"),
+        str(Path.home() / ".local" / "bin" / "uv"),
+        str(Path.home() / ".local" / "bin" / "uv.exe"),
+        str(Path.home() / ".cargo" / "bin" / "uv"),
+        str(Path.home() / ".cargo" / "bin" / "uv.exe"),
+    ]
+    for c in candidates:
+        if c and Path(c).is_file():
+            return c
+    return None
+
+
+def _sync_python_deps(base_dir: Path) -> None:
+    req_file = base_dir / "requirements.txt"
+    if not req_file.exists():
+        return
+    uv_bin = _find_uv_binary()
+    if uv_bin:
+        proc = subprocess.run(
+            [uv_bin, "pip", "install", "--python", sys.executable, "-r", str(req_file)],
+            capture_output=True,
+            text=True,
+            timeout=180,
+            check=False,
+        )
+        if proc.returncode == 0:
+            return
+    proc = subprocess.run(
+        [sys.executable, "-m", "pip", "install", "-r", str(req_file)],
+        capture_output=True,
+        text=True,
+        timeout=180,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"更新 Python 依赖失败：{proc.stderr.strip() or proc.stdout.strip()}")
+
+
+async def perform_self_update(base_dir: Path | None = None) -> dict[str, Any]:
+    """Pull latest code from GitHub (git pull or ZIP overlay) and refresh deps if requirements changed."""
+    target_dir = base_dir or BASE_DIR
+    req_before = _file_sha256(target_dir / "requirements.txt")
+    method = "zip"
+    changed = True
+
+    if (target_dir / ".git").exists() and shutil.which("git"):
+        before_sha = _get_local_git_sha(target_dir)
+        proc = await asyncio.to_thread(
+            subprocess.run,
+            ["git", "-C", str(target_dir), "pull", "--ff-only"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        if proc.returncode != 0:
+            err_detail = (proc.stderr or proc.stdout or "").strip()
+            raise RuntimeError(f"Git 更新失败（可能存在本地未提交改动或网络异常）：{err_detail}")
+        after_sha = _get_local_git_sha(target_dir)
+        method = "git"
+        changed = bool(after_sha and before_sha and after_sha != before_sha)
+    else:
+        async with httpx.AsyncClient(timeout=45.0, follow_redirects=True) as client:
+            resp = await client.get(GITHUB_MAIN_ZIP_URL)
+            resp.raise_for_status()
+            zip_bytes = resp.content
+        await asyncio.to_thread(_apply_zip_bytes_update, zip_bytes, target_dir)
+        method = "zip"
+        changed = True
+
+    req_after = _file_sha256(target_dir / "requirements.txt")
+    deps_updated = False
+    if req_after and req_after != req_before:
+        await asyncio.to_thread(_sync_python_deps, target_dir)
+        deps_updated = True
+
+    return {
+        "method": method,
+        "changed": changed,
+        "deps_updated": deps_updated,
+        "current_sha": _get_local_git_sha(target_dir),
+    }
+
+
+async def api_system_update_status(request: Request) -> JSONResponse:
+    """Check local version vs latest GitHub main commit (local soundbooth only)."""
+    if not is_local_admin_request(request):
+        return JSONResponse({"error": "仅限本机音控台访问"}, status_code=403)
+
+    current_sha = await asyncio.to_thread(_get_local_git_sha, BASE_DIR)
+    install_mode = "git" if current_sha else "zip"
+    latest_sha: str | None = None
+    latest_message = ""
+    try:
+        async with httpx.AsyncClient(timeout=6.0, follow_redirects=True) as client:
+            resp = await client.get(
+                GITHUB_LATEST_COMMIT_API,
+                headers={"Accept": "application/vnd.github+json"},
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                full_sha = str(data.get("sha") or "")
+                latest_sha = full_sha[:7] if full_sha else None
+                latest_message = (
+                    str((data.get("commit") or {}).get("message") or "").splitlines()[0][:80]
+                )
+    except Exception:
+        pass
+
+    update_available: bool | None = None
+    if current_sha and latest_sha:
+        update_available = not latest_sha.startswith(current_sha) and not current_sha.startswith(latest_sha)
+
+    return JSONResponse(
+        {
+            "install_mode": install_mode,
+            "current_sha": current_sha,
+            "latest_sha": latest_sha,
+            "latest_message": latest_message,
+            "update_available": update_available,
+            "supervised": os.getenv("SERMON_SUPERVISED") == "1",
+        }
+    )
+
+
+async def api_system_update(request: Request) -> JSONResponse:
+    """One-click self-update from GitHub main branch (local soundbooth only)."""
+    if not is_local_admin_request(request):
+        return JSONResponse({"error": "仅限本机音控台访问"}, status_code=403)
+    if broadcast_hub.live:
+        return JSONResponse(
+            {"error": "当前正在进行实时翻译，请先点击「停止」后再执行一键更新。"},
+            status_code=409,
+        )
+
+    try:
+        result = await perform_self_update(BASE_DIR)
+    except Exception as exc:
+        logger.exception("Self-update failed: %s", exc)
+        return JSONResponse({"error": str(exc)}, status_code=500)
+
+    if not result["changed"]:
+        return JSONResponse(
+            {
+                "status": "up_to_date",
+                "message": "当前已经是最新版本，无需重启。",
+                **result,
+            }
+        )
+
+    supervised = os.getenv("SERMON_SUPERVISED") == "1"
+    if supervised:
+        async def _delayed_restart() -> None:
+            await asyncio.sleep(0.8)
+            os._exit(42)
+
+        asyncio.create_task(_delayed_restart())
+        return JSONResponse(
+            {
+                "status": "restarting",
+                "message": "已拉取最新版本，正在自动重启本地服务...",
+                **result,
+            }
+        )
+
+    return JSONResponse(
+        {
+            "status": "updated",
+            "message": "已拉取最新版本！请重启本地服务以生效。",
+            **result,
+        }
+    )
+
+
 routes = [
     Route("/", homepage),
     Route("/host", host_page),
@@ -3403,6 +3648,8 @@ routes = [
     Route("/api/host/logout", api_host_logout, methods=["POST"]),
     Route("/api/config", api_config),
     Route("/api/keys", api_keys, methods=["POST"]),
+    Route("/api/system/update-status", api_system_update_status),
+    Route("/api/system/update", api_system_update, methods=["POST"]),
     Route("/api/qwen/webrtc-sdp", api_qwen_webrtc_sdp, methods=["POST"]),
     Route("/api/transcript/log", api_transcript_log, methods=["POST"]),
     Route("/api/scripture/fetch", api_scripture_fetch, methods=["POST"]),

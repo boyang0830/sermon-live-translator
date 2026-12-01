@@ -3,11 +3,27 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
-if [ ! -d ".venv" ]; then
+find_uv() {
+  for bin in "$(command -v uv 2>/dev/null || true)" "${HOME}/.local/bin/uv" "${HOME}/.cargo/bin/uv" "/opt/homebrew/bin/uv" "/usr/local/bin/uv"; do
+    if [ -n "$bin" ] && [ -x "$bin" ]; then
+      echo "$bin"
+      return 0
+    fi
+  done
+  return 1
+}
+
+if [ ! -x ".venv/bin/python" ]; then
   echo "Creating Python virtual environment..."
-  python3 -m venv .venv
-  .venv/bin/pip install --upgrade pip
-  .venv/bin/pip install -r requirements.txt
+  UV_BIN="$(find_uv || true)"
+  if [ -n "$UV_BIN" ]; then
+    "$UV_BIN" venv --python 3.12 .venv
+    "$UV_BIN" pip install --python .venv/bin/python -r requirements.txt
+  else
+    python3 -m venv .venv
+    .venv/bin/pip install --upgrade pip
+    .venv/bin/pip install -r requirements.txt
+  fi
 fi
 
 if [ ! -f ".env" ]; then
@@ -15,11 +31,16 @@ if [ ! -f ".env" ]; then
   echo "Created .env from .env.example. You can edit .env or enter your API keys in the web UI."
 fi
 
-if [ -f ".env" ]; then
-  set -a
-  source .env
-  set +a
-fi
+load_env() {
+  if [ -f ".env" ]; then
+    set -a
+    # shellcheck disable=SC1091
+    source .env
+    set +a
+  fi
+}
+
+load_env
 
 HOST="${HOST:-0.0.0.0}"
 PORT="${PORT:-8765}"
@@ -57,4 +78,22 @@ if [ "${AUTO_OPEN:-0}" = "1" ] && command -v open >/dev/null 2>&1; then
   ) &
 fi
 
-exec .venv/bin/uvicorn server:app --host "${HOST}" --port "${PORT}"
+export SERMON_SUPERVISED=1
+
+while true; do
+  load_env
+  HOST="${HOST:-0.0.0.0}"
+  PORT="${PORT:-8765}"
+  set +e
+  .venv/bin/uvicorn server:app --host "${HOST}" --port "${PORT}"
+  rc=$?
+  set -e
+  if [ "$rc" -eq 42 ]; then
+    echo ""
+    echo "[Sermon Live Translator] Update applied — restarting server automatically..."
+    echo ""
+    sleep 1
+    continue
+  fi
+  exit "$rc"
+done

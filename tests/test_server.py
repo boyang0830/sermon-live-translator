@@ -1163,3 +1163,83 @@ def test_qwen_cross_turn_and_punctuated_scripture_detection(monkeypatch):
         assert card_ch["reference"] == "创世记 1:1-3"
         assert card_ch["version"] == "和合本"
         assert "起初，神创造天地" in card_ch["text"]
+
+
+def test_onboarding_wizard_keys_and_one_click_updater(tmp_path, monkeypatch):
+    import io
+    import zipfile
+
+    fake_env = tmp_path / ".env"
+    fake_env.write_text("HOST=0.0.0.0\n", encoding="utf-8")
+    monkeypatch.setattr(server, "ENV_FILE", fake_env)
+    monkeypatch.delenv("DASHSCOPE_WORKSPACE_ID", raising=False)
+
+    client = TestClient(server.app)
+
+    # 1. Homepage renders both First-Run Onboarding Card & 1-Click Update button
+    res_home = client.get("/")
+    assert res_home.status_code == 200
+    assert 'id="onboardingCard"' in res_home.text
+    assert 'id="updateAppBtn"' in res_home.text
+
+    # 2. /api/keys supports saving & clearing workspace_id for onboarding wizard
+    r_ws = client.post(
+        "/api/keys",
+        json={"provider": "workspace_id", "action": "save", "api_key": "llm-test-999"},
+    )
+    assert r_ws.status_code == 200
+    assert r_ws.json()["has_env_workspace_id"] is True
+    assert "DASHSCOPE_WORKSPACE_ID=llm-test-999" in fake_env.read_text(encoding="utf-8")
+
+    # 3. _apply_zip_bytes_update overlays new files while strictly preserving .env, .venv, logs
+    app_dir = tmp_path / "app"
+    app_dir.mkdir()
+    (app_dir / ".env").write_text("SECRET=keep-me\n", encoding="utf-8")
+    (app_dir / "logs").mkdir()
+    (app_dir / "logs" / "sermon.txt").write_text("keep-log\n", encoding="utf-8")
+    (app_dir / "server.py").write_text("# old\n", encoding="utf-8")
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("sermon-live-translator-main/server.py", "# new-version\n")
+        zf.writestr("sermon-live-translator-main/.env", "SECRET=overwrite-attempt\n")
+        zf.writestr("sermon-live-translator-main/logs/sermon.txt", "overwrite-log\n")
+        zf.writestr("sermon-live-translator-main/static/new.js", "console.log(1);\n")
+
+    copied = server._apply_zip_bytes_update(buf.getvalue(), app_dir)
+    assert copied >= 2
+    assert (app_dir / "server.py").read_text(encoding="utf-8") == "# new-version\n"
+    assert (app_dir / "static" / "new.js").read_text(encoding="utf-8") == "console.log(1);\n"
+    assert (app_dir / ".env").read_text(encoding="utf-8") == "SECRET=keep-me\n"
+    assert (app_dir / "logs" / "sermon.txt").read_text(encoding="utf-8") == "keep-log\n"
+
+    # 4. System update endpoints enforce local-admin-only access
+    r_ext = client.post(
+        "/api/system/update",
+        headers={"X-Forwarded-For": "203.0.113.5"},
+    )
+    assert r_ext.status_code == 403
+
+    # 5. Refuse self-update while live translation is active (409)
+    monkeypatch.setattr(server.broadcast_hub, "live", True)
+    r_busy = client.post("/api/system/update")
+    assert r_busy.status_code == 409
+    monkeypatch.setattr(server.broadcast_hub, "live", False)
+
+    # 6. Clean up_to_date & updated responses
+    async def fake_update_noop(_dir):
+        return {"method": "git", "changed": False, "deps_updated": False, "current_sha": "abc1234"}
+
+    monkeypatch.setattr(server, "perform_self_update", fake_update_noop)
+    r_noop = client.post("/api/system/update")
+    assert r_noop.status_code == 200
+    assert r_noop.json()["status"] == "up_to_date"
+
+    async def fake_update_applied(_dir):
+        return {"method": "zip", "changed": True, "deps_updated": False, "current_sha": None}
+
+    monkeypatch.setattr(server, "perform_self_update", fake_update_applied)
+    monkeypatch.delenv("SERMON_SUPERVISED", raising=False)
+    r_done = client.post("/api/system/update")
+    assert r_done.status_code == 200
+    assert r_done.json()["status"] == "updated"
