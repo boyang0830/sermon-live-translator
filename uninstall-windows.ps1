@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   One-line Windows 10/11 uninstaller for Sermon Live Translator.
   Usage (paste into Windows PowerShell):
@@ -38,7 +38,8 @@ function Get-CandidateDesktopDirs {
     foreach ($root in @($HOME, $env:USERPROFILE, $env:OneDrive, $env:OneDriveConsumer, $env:OneDriveCommercial)) {
         if ($root) {
             $dirs += (Join-Path $root "Desktop")
-            $dirs += (Join-Path $root "桌面")
+            $zhDesktop = ([string][char]0x684C) + ([string][char]0x9762)
+            $dirs += (Join-Path $root $zhDesktop)
         }
     }
     return ($dirs | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -Unique)
