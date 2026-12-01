@@ -404,9 +404,12 @@ try {
     Write-Host "[6/6] Creating Desktop shortcut..." -ForegroundColor Yellow
     $shortcutPath = $null
     try {
-        $desktop = [Environment]::GetFolderPath("Desktop")
-        $shortcutPath = Join-Path $desktop "Sermon Live Translator.lnk"
         $wsh = New-Object -ComObject WScript.Shell
+        $desktop = $wsh.SpecialFolders.Item("Desktop")
+        if (-not $desktop -or -not (Test-Path -LiteralPath $desktop)) {
+            $desktop = [Environment]::GetFolderPath("Desktop")
+        }
+        $shortcutPath = Join-Path $desktop "Sermon Live Translator.lnk"
         $shortcut = $wsh.CreateShortcut($shortcutPath)
         $shortcut.TargetPath = Join-Path $InstallDir "start.bat"
         $shortcut.WorkingDirectory = $InstallDir

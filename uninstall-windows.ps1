@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   One-line Windows 10/11 uninstaller for Sermon Live Translator.
   Usage (paste into Windows PowerShell):
@@ -18,9 +18,48 @@ try {
 }
 
 $InstallDir = Join-Path $HOME "sermon-live-translator"
-$Desktop = [Environment]::GetFolderPath("Desktop")
-$ShortcutPath = Join-Path $Desktop "Sermon Live Translator.lnk"
 $FirewallRuleName = "Sermon Live Translator (Port 8765)"
+
+function Get-CandidateDesktopDirs {
+    $dirs = @()
+    try {
+        $wsh = New-Object -ComObject WScript.Shell
+        $sf = $wsh.SpecialFolders.Item("Desktop")
+        if ($sf) { $dirs += $sf }
+    } catch {}
+    try {
+        $d = [Environment]::GetFolderPath("Desktop")
+        if ($d) { $dirs += $d }
+    } catch {}
+    try {
+        $cd = [Environment]::GetFolderPath("CommonDesktopDirectory")
+        if ($cd) { $dirs += $cd }
+    } catch {}
+    foreach ($root in @($HOME, $env:USERPROFILE, $env:OneDrive, $env:OneDriveConsumer, $env:OneDriveCommercial)) {
+        if ($root) {
+            $dirs += (Join-Path $root "Desktop")
+            $dirs += (Join-Path $root "桌面")
+        }
+    }
+    return ($dirs | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -Unique)
+}
+
+function Find-DesktopShortcuts {
+    $found = @()
+    foreach ($dir in (Get-CandidateDesktopDirs)) {
+        try {
+            $matches = Get-ChildItem -LiteralPath $dir -Filter "Sermon Live Translator*.lnk" -Force -ErrorAction SilentlyContinue
+            foreach ($m in $matches) {
+                $found += $m.FullName
+            }
+        } catch {}
+        $exact = Join-Path $dir "Sermon Live Translator.lnk"
+        if (Test-Path -LiteralPath $exact) {
+            $found += $exact
+        }
+    }
+    return ($found | Select-Object -Unique)
+}
 
 function Prompt-YesNo {
     param(
@@ -71,9 +110,16 @@ try {
     Write-Host "  Sermon Live Translator - Windows One-Click Uninstaller" -ForegroundColor Cyan
     Write-Host "============================================================" -ForegroundColor Cyan
     Write-Host ""
+    $foundShortcuts = @(Find-DesktopShortcuts)
     Write-Host "This will remove:"
     Write-Host "  - App folder:       $InstallDir (including .venv, .env, logs)"
-    Write-Host "  - Desktop shortcut: $ShortcutPath"
+    if ($foundShortcuts.Count -gt 0) {
+        foreach ($sc in $foundShortcuts) {
+            Write-Host "  - Desktop shortcut: $sc"
+        }
+    } else {
+        Write-Host "  - Desktop shortcut: Sermon Live Translator.lnk (if present)"
+    }
     Write-Host "  - Firewall rule:    $FirewallRuleName (if present)"
     Write-Host ""
 
@@ -97,11 +143,22 @@ try {
     Start-Sleep -Milliseconds 600
     Write-Host "  Done." -ForegroundColor Green
 
-    # 2. Remove Desktop shortcut
+    # 2. Remove Desktop shortcut(s) across local Desktop, OneDrive Desktop, and Public Desktop
     Write-Host "[2/4] Removing Desktop shortcut..." -ForegroundColor Yellow
-    if (Test-Path $ShortcutPath) {
-        Remove-Item -Force $ShortcutPath -ErrorAction SilentlyContinue
-        Write-Host "  Removed: $ShortcutPath" -ForegroundColor Green
+    $shortcutsToRemove = @(Find-DesktopShortcuts)
+    if ($shortcutsToRemove.Count -gt 0) {
+        foreach ($scPath in $shortcutsToRemove) {
+            try {
+                Remove-Item -LiteralPath $scPath -Force -ErrorAction Stop
+            } catch {
+                try { [System.IO.File]::Delete($scPath) } catch {}
+            }
+            if (-not (Test-Path -LiteralPath $scPath)) {
+                Write-Host "  Removed: $scPath" -ForegroundColor Green
+            } else {
+                Write-Host "  Could not delete $scPath (may require Admin or OneDrive sync); please delete manually." -ForegroundColor DarkYellow
+            }
+        }
     } else {
         Write-Host "  Not found (already removed)."
     }
