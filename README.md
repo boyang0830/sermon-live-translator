@@ -149,6 +149,11 @@ curl -fsSL https://raw.githubusercontent.com/boyang0830/sermon-live-translator/m
 irm https://raw.githubusercontent.com/boyang0830/sermon-live-translator/main/install-windows.ps1 | iex
 ```
 
+*(若在 `Win + R` 运行框或命令提示符 CMD 中粘贴，请改用不会闪退的通用命令：)*
+```cmd
+powershell -NoExit -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/boyang0830/sermon-live-translator/main/install-windows.ps1 | iex"
+```
+
 安装完成后，以后每次只需**双击桌面上的 `Sermon Live Translator` 图标**（或项目目录中的 `start.bat`），会自动启动服务并打开 Chrome / Edge 音控台。
 
 *(说明：若现场只使用 USB 调音台 / 麦克风收音、不需要电脑内录 YouTube/Zoom 音频，安装脚本询问是否安装虚拟声卡时输入 `n` 即可跳过。)*

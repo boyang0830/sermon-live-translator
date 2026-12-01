@@ -1,4 +1,4 @@
-$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Continue"
 Set-Location $PSScriptRoot
 
 function Find-Uv {
@@ -41,100 +41,110 @@ function Find-RealPython {
     return $null
 }
 
-if (-not (Test-Path ".venv\Scripts\python.exe")) {
-    $uvExe = Find-Uv
-    if ($uvExe) {
-        Write-Host "Creating Python 3.12 virtual environment using uv..."
-        & $uvExe venv --python 3.12 .venv
-        & $uvExe pip install --python .venv\Scripts\python.exe -r requirements.txt
-    } else {
-        $pyExe = Find-RealPython
-        if (-not $pyExe) {
-            Write-Host "ERROR: Python 3.11+ was not found." -ForegroundColor Red
-            Write-Host "Please run the one-line Windows installer or install Python 3.12 from https://www.python.org/downloads/" -ForegroundColor Yellow
-            exit 1
-        }
-        Write-Host "Creating Python virtual environment using $pyExe ..."
-        & $pyExe -m venv .venv
-        & .\.venv\Scripts\python.exe -m pip install --upgrade pip
-        & .\.venv\Scripts\pip.exe install -r requirements.txt
-    }
-}
-
-if (-not (Test-Path ".env")) {
-    Copy-Item ".env.example" ".env"
-    Write-Host "Created .env from .env.example. You can enter API keys directly in the web UI."
-}
-
-function Get-HostPort {
-    $h = "0.0.0.0"
-    $p = "8765"
-    if (Test-Path ".env") {
-        Get-Content ".env" | ForEach-Object {
-            if ($_ -match "^\s*HOST\s*=\s*(.+?)\s*$") { $h = $Matches[1] }
-            if ($_ -match "^\s*PORT\s*=\s*(.+?)\s*$") { $p = $Matches[1] }
-        }
-    }
-    if ($env:HOST) { $h = $env:HOST }
-    if ($env:PORT) { $p = $env:PORT }
-    return @($h, $p)
-}
-
-$hp = Get-HostPort
-$envHost = $hp[0]
-$envPort = $hp[1]
-
-$lanIp = "127.0.0.1"
 try {
-    $lanIp = & .\.venv\Scripts\python.exe -c "import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.connect(('8.8.8.8',80)); print(s.getsockname()[0]); s.close()" 2>$null
-    if (-not $lanIp) { $lanIp = "127.0.0.1" }
-} catch {
-    $lanIp = "127.0.0.1"
-}
-
-$consoleUrl = "http://127.0.0.1:$envPort"
-Write-Host "================================================================" -ForegroundColor Cyan
-Write-Host "  Sermon Live Translator (Mode 1 Soundbooth + Mode 2 Broadcast)" -ForegroundColor Cyan
-Write-Host "  Soundbooth Console (Local):  $consoleUrl" -ForegroundColor Green
-Write-Host "  Congregation Listener (LAN): http://${lanIp}:${envPort}/listen" -ForegroundColor Yellow
-Write-Host "  (Use Chrome or Edge for full audio output routing support)"
-Write-Host "  Press Ctrl+C in this window to stop the server."
-Write-Host "================================================================" -ForegroundColor Cyan
-
-# Auto-open Chrome or Edge on initial launch only
-Start-Job -ScriptBlock {
-    param($url)
-    Start-Sleep -Seconds 2
-    $chromePaths = @(
-        "$env:ProgramFiles\Google\Chrome\Application\chrome.exe",
-        "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe",
-        "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe",
-        "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
-        "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe"
-    )
-    foreach ($browser in $chromePaths) {
-        if ($browser -and (Test-Path $browser)) {
-            Start-Process $browser $url
-            return
+    if (-not (Test-Path ".venv\Scripts\python.exe")) {
+        $uvExe = Find-Uv
+        if ($uvExe) {
+            Write-Host "Creating Python 3.12 virtual environment using uv..."
+            & $uvExe venv --python 3.12 .venv
+            if ($LASTEXITCODE -ne 0) { throw "uv venv failed (exit code $LASTEXITCODE)" }
+            & $uvExe pip install --python .venv\Scripts\python.exe -r requirements.txt
+            if ($LASTEXITCODE -ne 0) { throw "uv pip install failed (exit code $LASTEXITCODE)" }
+        } else {
+            $pyExe = Find-RealPython
+            if (-not $pyExe) {
+                Write-Host "ERROR: Python 3.11+ was not found." -ForegroundColor Red
+                Write-Host "Please run the one-line Windows installer or install Python 3.12 from https://www.python.org/downloads/" -ForegroundColor Yellow
+                exit 1
+            }
+            Write-Host "Creating Python virtual environment using $pyExe ..."
+            & $pyExe -m venv .venv
+            if ($LASTEXITCODE -ne 0) { throw "venv creation failed (exit code $LASTEXITCODE)" }
+            & .\.venv\Scripts\python.exe -m pip install --upgrade pip
+            & .\.venv\Scripts\pip.exe install -r requirements.txt
+            if ($LASTEXITCODE -ne 0) { throw "pip install failed (exit code $LASTEXITCODE)" }
         }
     }
-    Start-Process $url
-} -ArgumentList $consoleUrl | Out-Null
 
-$env:SERMON_SUPERVISED = "1"
+    if (-not (Test-Path ".env")) {
+        Copy-Item ".env.example" ".env"
+        Write-Host "Created .env from .env.example. You can enter API keys directly in the web UI."
+    }
 
-while ($true) {
+    function Get-HostPort {
+        $h = "0.0.0.0"
+        $p = "8765"
+        if (Test-Path ".env") {
+            Get-Content ".env" | ForEach-Object {
+                if ($_ -match "^\s*HOST\s*=\s*(.+?)\s*$") { $h = $Matches[1] }
+                if ($_ -match "^\s*PORT\s*=\s*(.+?)\s*$") { $p = $Matches[1] }
+            }
+        }
+        if ($env:HOST) { $h = $env:HOST }
+        if ($env:PORT) { $p = $env:PORT }
+        return @($h, $p)
+    }
+
     $hp = Get-HostPort
     $envHost = $hp[0]
     $envPort = $hp[1]
-    & .\.venv\Scripts\uvicorn.exe server:app --host $envHost --port $envPort
-    $rc = $LASTEXITCODE
-    if ($rc -eq 42) {
-        Write-Host ""
-        Write-Host "[Sermon Live Translator] Update applied - restarting server automatically..." -ForegroundColor Green
-        Write-Host ""
-        Start-Sleep -Seconds 1
-        continue
+
+    $lanIp = "127.0.0.1"
+    try {
+        $lanIp = & .\.venv\Scripts\python.exe -c "import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.connect(('8.8.8.8',80)); print(s.getsockname()[0]); s.close()" 2>$null
+        if (-not $lanIp) { $lanIp = "127.0.0.1" }
+    } catch {
+        $lanIp = "127.0.0.1"
     }
-    exit $rc
+
+    $consoleUrl = "http://127.0.0.1:$envPort"
+    Write-Host "================================================================" -ForegroundColor Cyan
+    Write-Host "  Sermon Live Translator (Mode 1 Soundbooth + Mode 2 Broadcast)" -ForegroundColor Cyan
+    Write-Host "  Soundbooth Console (Local):  $consoleUrl" -ForegroundColor Green
+    Write-Host "  Congregation Listener (LAN): http://${lanIp}:${envPort}/listen" -ForegroundColor Yellow
+    Write-Host "  (Use Chrome or Edge for full audio output routing support)"
+    Write-Host "  Press Ctrl+C in this window to stop the server."
+    Write-Host "================================================================" -ForegroundColor Cyan
+
+    # Auto-open Chrome or Edge on initial launch only
+    Start-Job -ScriptBlock {
+        param($url)
+        Start-Sleep -Seconds 2
+        $chromePaths = @(
+            "$env:ProgramFiles\Google\Chrome\Application\chrome.exe",
+            "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe",
+            "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe",
+            "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
+            "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe"
+        )
+        foreach ($browser in $chromePaths) {
+            if ($browser -and (Test-Path $browser)) {
+                Start-Process $browser $url
+                return
+            }
+        }
+        Start-Process $url
+    } -ArgumentList $consoleUrl | Out-Null
+
+    $env:SERMON_SUPERVISED = "1"
+
+    while ($true) {
+        $hp = Get-HostPort
+        $envHost = $hp[0]
+        $envPort = $hp[1]
+        & .\.venv\Scripts\uvicorn.exe server:app --host $envHost --port $envPort
+        $rc = $LASTEXITCODE
+        if ($rc -eq 42) {
+            Write-Host ""
+            Write-Host "[Sermon Live Translator] Update applied - restarting server automatically..." -ForegroundColor Green
+            Write-Host ""
+            Start-Sleep -Seconds 1
+            continue
+        }
+        exit $rc
+    }
+} catch {
+    Write-Host ""
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
