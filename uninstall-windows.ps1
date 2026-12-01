@@ -160,6 +160,11 @@ try {
                 Write-Host "  Could not delete $scPath (may require Admin or OneDrive sync); please delete manually." -ForegroundColor DarkYellow
             }
         }
+        # Notify Windows Explorer to refresh Desktop icons immediately so no ghost icon lingers
+        try {
+            Add-Type -Namespace Win32 -Name ShellRefresh -MemberDefinition '[System.Runtime.InteropServices.DllImport("shell32.dll")] public static extern void SHChangeNotify(int wEventId, int uFlags, System.IntPtr dwItem1, System.IntPtr dwItem2);' -ErrorAction SilentlyContinue
+            [Win32.ShellRefresh]::SHChangeNotify(0x08000000, 0x0000, [System.IntPtr]::Zero, [System.IntPtr]::Zero)
+        } catch {}
     } else {
         Write-Host "  Not found (already removed)."
     }

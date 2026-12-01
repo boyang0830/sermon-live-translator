@@ -422,6 +422,10 @@ try {
             $shortcut.IconLocation = "$iconPath,0"
         }
         $shortcut.Save()
+        try {
+            Add-Type -Namespace Win32 -Name ShellRefresh -MemberDefinition '[System.Runtime.InteropServices.DllImport("shell32.dll")] public static extern void SHChangeNotify(int wEventId, int uFlags, System.IntPtr dwItem1, System.IntPtr dwItem2);' -ErrorAction SilentlyContinue
+            [Win32.ShellRefresh]::SHChangeNotify(0x08000000, 0x0000, [System.IntPtr]::Zero, [System.IntPtr]::Zero)
+        } catch {}
         Write-Host "  Desktop shortcut created: $shortcutPath" -ForegroundColor Green
     } catch {
         Write-Host "  Skipped Desktop shortcut; you can double-click $InstallDir\start.bat directly." -ForegroundColor DarkYellow
