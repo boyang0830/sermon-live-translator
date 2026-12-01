@@ -207,11 +207,14 @@ _ZH_BOOK_PAT = "|".join(re.escape(a) for a in _ZH_ALIASES)
 _EN_BOOK_PAT = "|".join(re.escape(a) for a in _EN_ALIASES)
 
 # Chinese spoken/written reference patterns:
-#   - 罗马书第八章第一节 / 罗马书8章1到4节 / 诗篇二十三篇1-3节 / 约翰福音 3:16-17
+#   - 罗马书第八章第一节 / 罗马书8章1到4节 / 罗马书第八章，第一节到第二节
+#   - 罗马书 第八章。 第一节、第二节、第三节 / 创世纪 一章一到二节 / 约翰福音 3:16-17
 _ZH_REF_RE = re.compile(
-    rf"(?P<book>{_ZH_BOOK_PAT})\s*"
+    rf"(?P<book>{_ZH_BOOK_PAT})[，,。.、\s]*"
     rf"(?:"
-    rf"第?(?P<ch1>{_ZH_NUM_CHARS})\s*[章篇]\s*(?:第?(?P<v1>{_ZH_NUM_CHARS})(?:\s*(?:到|至|[-–—~])\s*第?(?P<v2>{_ZH_NUM_CHARS}))?\s*节)?"
+    rf"第?(?P<ch1>{_ZH_NUM_CHARS})\s*[章篇][，,。.、\s]*"
+    rf"(?:第?(?P<v1>{_ZH_NUM_CHARS})\s*节?"
+    rf"(?:(?:[，,、\s]*(?:到|至|[-–—~]|和|、)\s*第?(?P<v2>{_ZH_NUM_CHARS})\s*节?)+)?)?"
     rf"|"
     rf"(?P<ch2>\d{{1,3}})\s*[:：]\s*(?P<v3>\d{{1,3}})(?:\s*[-–—~]\s*(?P<v4>\d{{1,3}}))?"
     rf")"
@@ -237,13 +240,14 @@ _EN_NUM_TOKEN_PAT = (
 # English spoken/written reference patterns:
 #   - Romans 8:1-4 / 1 Corinthians 13:4
 #   - John chapter 3 verse 16 / John chapter three, verse sixteen
-#   - Romans 8, verse 1 / Psalm 23 verses 1 to 3 / John 3 verse 16
+#   - Romans. chapter eight. verses one, two, three / Romans 8, verse 1 / Psalm 23 verses 1 to 3
 _EN_REF_RE = re.compile(
-    rf"\b(?P<book>{_EN_BOOK_PAT})\.?\s*"
+    rf"\b(?P<book>{_EN_BOOK_PAT})[.,\s]+"
     rf"(?:"
     rf"(?P<ch1>\d{{1,3}})\s*:\s*(?P<v1>\d{{1,3}})(?:\s*[-–—]\s*(?P<v2>\d{{1,3}}))?"
     rf"|"
-    rf"(?:chapter\s+)?(?P<ch2>{_EN_NUM_TOKEN_PAT})\s*,?\s*verses?\s+(?P<v3>{_EN_NUM_TOKEN_PAT})(?:\s*(?:to|through|thru|and|-|–)\s*(?P<v4>{_EN_NUM_TOKEN_PAT}))?"
+    rf"(?:chapter\s+)?(?P<ch2>{_EN_NUM_TOKEN_PAT})[.,\s]+verses?\s+(?P<v3>{_EN_NUM_TOKEN_PAT})"
+    rf"(?:(?:\s*(?:to|through|thru|and|-|–|,)\s*(?P<v4>{_EN_NUM_TOKEN_PAT}))+)?"
     rf"|"
     rf"chapter\s+(?P<ch3>{_EN_NUM_TOKEN_PAT})"
     rf")\b",

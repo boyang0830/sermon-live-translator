@@ -959,6 +959,7 @@ class BroadcastHub:
 
         self._history: deque[dict[str, Any]] = deque(maxlen=30)
         self._history_by_turn: dict[int, dict[str, Any]] = {}
+        self._turn_updated_at: dict[int, float] = {}
 
         # Solution 1 & 2: Preloaded scripture index + live reference detector
         self.scripture_resolver = ScriptureResolver()
@@ -1084,6 +1085,7 @@ class BroadcastHub:
         }
         self._history.append(entry)
         self._history_by_turn[turn_id] = entry
+        self._turn_updated_at[turn_id] = time.monotonic()
         return entry
 
     def _update_history_from_event(self, payload: dict[str, Any]) -> None:
@@ -1160,18 +1162,42 @@ class BroadcastHub:
         turn_id = payload.get("turn_id")
         if turn_id is None:
             return
-        entry = self._history_by_turn.get(int(turn_id))
+        tid = int(turn_id)
+        entry = self._history_by_turn.get(tid)
         if not entry:
             return
 
-        # Scan both source & target accumulated text for explicit verse references (e.g. 罗马书8:1 / Romans 8:1)
-        combined = f"{entry.get('source_text', '')} {entry.get('target_text', '')}"
-        refs = extract_bible_references(combined, require_verse=True)
+        now = time.monotonic()
+        self._turn_updated_at[tid] = now
+
+        # Build a rolling cross-turn window (last 3 turns within 18s) including tentative stash,
+        # because Qwen3.8 fast-VAD often splits "创世纪" + "一章一到二节" or
+        # "Romans" + "chapter eight." + "verses one, two, three." across adjacent turns!
+        recent_entries = [
+            e
+            for e in list(self._history)[-3:]
+            if (now - self._turn_updated_at.get(e["turn_id"], now)) <= 18.0
+        ]
+        if not recent_entries:
+            recent_entries = [entry]
+
+        recent_source = " ".join(
+            f"{e.get('source_text', '')}{e.get('source_stash', '')}".strip()
+            for e in recent_entries
+            if (e.get("source_text") or e.get("source_stash"))
+        )
+        recent_target = " ".join(
+            f"{e.get('target_text', '')}{e.get('stash_text', '')}".strip()
+            for e in recent_entries
+            if (e.get("target_text") or e.get("stash_text"))
+        )
+
+        # Scan both source & target rolling windows for explicit verse references
+        refs = extract_bible_references(f"{recent_source}\n{recent_target}", require_verse=True)
         if not refs:
             return
 
         latest_ref = refs[-1]
-        now = time.monotonic()
         last_ts = self._last_scripture_emit.get(latest_ref.canonical, 0.0)
         if now - last_ts < 12.0:
             return
@@ -1203,6 +1229,7 @@ class BroadcastHub:
         self._last_scripture_emit.clear()
         self._history.clear()
         self._history_by_turn.clear()
+        self._turn_updated_at.clear()
         await self._broadcast_to_listeners_json(self._session_state_payload())
 
     async def set_paused(self, paused: bool) -> None:

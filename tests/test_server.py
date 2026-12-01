@@ -1062,3 +1062,91 @@ def test_en_zh_spoken_english_refs_and_chinese_cuv_scripture_card(monkeypatch):
             assert ph_card["reference"] == "约翰福音 3:16"
             assert ph_card["version"] == "和合本"
             assert ph_card["text"] == sb_card["text"]
+
+
+def test_qwen_cross_turn_and_punctuated_scripture_detection(monkeypatch):
+    import bible_scripture
+
+    # Exact punctuation patterns seen in Qwen3.8 logs
+    assert [
+        r.canonical
+        for r in bible_scripture.extract_bible_references("罗马书第八章，第一节到第二节。", require_verse=True)
+    ] == ["Romans 8:1-2"]
+    assert [
+        r.canonical
+        for r in bible_scripture.extract_bible_references("罗马书 第八章。 第一节、第二节、第三节。", require_verse=True)
+    ] == ["Romans 8:1-3"]
+    assert [
+        r.canonical
+        for r in bible_scripture.extract_bible_references("Romans chapter eight. verses one, two, three.", require_verse=True)
+    ] == ["Romans 8:1-3"]
+
+    # End-to-end cross-turn detection on BroadcastHub (Qwen WebRTC fast-VAD split!)
+    preloaded_gen = (
+        "[Genesis 1:1] In the beginning God created the heavens and the earth.\n"
+        "[Genesis 1:2] Now the earth was formless and empty."
+    )
+    server.broadcast_hub.room_pin = ""
+    server.broadcast_hub.public_url = ""
+    client = TestClient(server.app)
+
+    def wait_for_type(ws, target_type):
+        for _ in range(10):
+            m = ws.receive_json()
+            if m.get("type") == target_type:
+                return m
+        raise AssertionError(f"Did not receive {target_type}")
+
+    # 1. Qwen zh-en splits "创世纪" (turn 2) and "一章一到二节" (turn 3)
+    with client.websocket_connect("/ws/broadcast") as sb_ws:
+        assert sb_ws.receive_json()["type"] == "listener_count"
+        sb_ws.send_json(
+            {
+                "type": "broadcast_start",
+                "model": "qwen3.8-livetranslate-flash-realtime",
+                "direction": "zh-en",
+                "transport": "webrtc",
+                "bible_version": "NIV",
+                "scripture_passage": preloaded_gen,
+                "scripture_auto_detect": True,
+            }
+        )
+        sb_ws.send_json({"type": "input_transcript_replace", "turn_id": 2, "text": "创世纪", "stash": ""})
+        sb_ws.send_json({"type": "input_transcript_replace", "turn_id": 3, "text": "一章一到二节", "stash": ""})
+        card_zh_en = wait_for_type(sb_ws, "scripture_card")
+        assert card_zh_en["reference"] == "Genesis 1:1-2"
+        assert "In the beginning God created" in card_zh_en["text"]
+
+    # 2. Qwen en-zh splits "Romans" (turn 2), "chapter eight." (turn 3), "verses one, two, three." (turn 4)
+    async def fake_cuv_chapter(book, ch):
+        if (book, ch) == ("Romans", 8):
+            return {
+                1: "如今，那些在基督耶稣里的就不定罪了。",
+                2: "因为赐生命圣灵的律，在基督耶稣里释放了我，使我脱离罪和死的律了。",
+                3: "律法既因肉体软弱，有所不能行的，神就差遣自己的儿子，成为罪身的形状，作了赎罪祭，在肉体中定了罪案，",
+            }
+        return {}
+
+    monkeypatch.setattr(server.broadcast_hub.scripture_resolver, "fetch_cuv_chapter", fake_cuv_chapter)
+    server.broadcast_hub.scripture_resolver._cache.clear()
+
+    with client.websocket_connect("/ws/broadcast") as sb_ws:
+        assert sb_ws.receive_json()["type"] == "listener_count"
+        sb_ws.send_json(
+            {
+                "type": "broadcast_start",
+                "model": "qwen3.8-livetranslate-flash-realtime",
+                "direction": "en-zh",
+                "transport": "webrtc",
+                "bible_version": "NIV",
+                "scripture_passage": "",
+                "scripture_auto_detect": True,
+            }
+        )
+        sb_ws.send_json({"type": "input_transcript_replace", "turn_id": 2, "text": "Romans", "stash": ""})
+        sb_ws.send_json({"type": "input_transcript_replace", "turn_id": 3, "text": "chapter eight.", "stash": ""})
+        sb_ws.send_json({"type": "input_transcript_replace", "turn_id": 4, "text": "verses one, two, three.", "stash": ""})
+        card_en_zh = wait_for_type(sb_ws, "scripture_card")
+        assert card_en_zh["reference"] == "罗马书 8:1-3"
+        assert card_en_zh["version"] == "和合本"
+        assert "不定罪了" in card_en_zh["text"]
