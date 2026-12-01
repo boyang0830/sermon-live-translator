@@ -720,7 +720,6 @@ def build_live_config(
     compression_target_tokens: int = 2500,
     resumption_handle: str | None = None,
     direction: str = "zh-en",
-    enable_text_output: bool = False,
 ) -> types.LiveConnectConfig:
     """Build a LiveConnectConfig tailored for Gemini Live Translate or Gemini 3.8 Live."""
     model_spec = MODELS.get(model_id, MODELS["gemini-3.5-live-translate-preview"])
@@ -731,14 +730,12 @@ def build_live_config(
         "system_instruction": types.Content(
             parts=[types.Part(text=system_instruction)]
         ),
+        "input_audio_transcription": types.AudioTranscriptionConfig(),
+        "output_audio_transcription": types.AudioTranscriptionConfig(),
         "session_resumption": types.SessionResumptionConfig(
             handle=resumption_handle
         ),
     }
-
-    if enable_text_output:
-        kwargs["input_audio_transcription"] = types.AudioTranscriptionConfig()
-        kwargs["output_audio_transcription"] = types.AudioTranscriptionConfig()
 
     if compression_trigger_tokens > 0:
         target = min(
@@ -2105,7 +2102,6 @@ class LiveTranslationBridge:
         compression_trigger_tokens: int,
         compression_target_tokens: int,
         save_transcript: bool,
-        enable_text_output: bool = False,
     ) -> None:
         self.hub = hub
         self.api_key = api_key
@@ -2116,10 +2112,9 @@ class LiveTranslationBridge:
         self.echo_target_language = echo_target_language
         self.compression_trigger_tokens = compression_trigger_tokens
         self.compression_target_tokens = compression_target_tokens
-        self.enable_text_output = bool(enable_text_output)
         self.metrics = SessionMetrics(model=model_id)
         self.transcript_logger = TranscriptLogger(
-            enabled=bool(save_transcript and self.enable_text_output),
+            enabled=save_transcript,
             model_id=model_id,
             direction=direction,
         )
@@ -2176,7 +2171,6 @@ class LiveTranslationBridge:
                 compression_target_tokens=self.compression_target_tokens,
                 resumption_handle=self._resumption_handle,
                 direction=self.direction,
-                enable_text_output=self.enable_text_output,
             )
 
             try:
@@ -2197,18 +2191,16 @@ class LiveTranslationBridge:
                     config=config,
                 ) as session:
                     consecutive_errors = 0
-                    mode_note = "" if self.enable_text_output else " · 纯语音省 Token 模式"
                     await self.hub.broadcast_event(
                         {
                             "type": "status",
                             "state": "live",
                             "model": self.model_id,
                             "direction": self.direction,
-                            "enable_text_output": self.enable_text_output,
                             "log_file": str(self.transcript_logger.path.name)
                             if self.transcript_logger.path
                             else None,
-                            "message": f"实时翻译已连接（{self.dir_spec['label']}{mode_note}）",
+                            "message": f"实时翻译已连接（{self.dir_spec['label']}）",
                         }
                     )
 
@@ -2654,7 +2646,6 @@ async def api_config(request: Request) -> JSONResponse:
             "default_rules": DEFAULT_SERMON_RULES_ZH_EN,
             "defaults": {
                 "echo_target_language": False,
-                "enable_text_output": False,
                 "compression_trigger_tokens": 4500,
                 "compression_target_tokens": 2500,
                 "save_transcript": True,
@@ -2852,7 +2843,6 @@ async def ws_translate(websocket: WebSocket) -> None:
                             payload.get("compression_target_tokens", 2500)
                         ),
                         save_transcript=save_transcript,
-                        enable_text_output=bool(payload.get("enable_text_output", False)),
                     )
                     bridge.start()
 

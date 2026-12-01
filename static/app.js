@@ -61,8 +61,6 @@ const el = {
   fsScriptureText: document.getElementById("fsScriptureText"),
   modelSelect: document.getElementById("modelSelect"),
   modelDescription: document.getElementById("modelDescription"),
-  enableTextOutputCheckbox: document.getElementById("enableTextOutputCheckbox"),
-  textOutputHelp: document.getElementById("textOutputHelp"),
 
   qwenSettingsGroup: document.getElementById("qwenSettingsGroup"),
   qwenTransportSelect: document.getElementById("qwenTransportSelect"),
@@ -295,9 +293,6 @@ function setUiState(mode, message) {
   el.dirZhEnBtn.disabled = state.running;
   el.dirEnZhBtn.disabled = state.running;
   el.modelSelect.disabled = state.running;
-  if (el.enableTextOutputCheckbox) {
-    el.enableTextOutputCheckbox.disabled = state.running;
-  }
   el.pauseBtn.classList.toggle("active", state.paused);
   el.pauseBtn.textContent = state.paused ? "恢复收音翻译" : "静音暂停（唱诗/祷告）";
 }
@@ -323,7 +318,6 @@ function savePrefs() {
     rulesByDirection: state.rulesByDirection,
     glossaryByDirection: state.glossaryByDirection,
     mixerCleanMode: el.mixerCleanMode.checked,
-    enableTextOutput: Boolean(el.enableTextOutputCheckbox?.checked),
     echoTarget: el.echoTargetCheckbox.checked,
     saveTranscript: el.saveTranscriptCheckbox.checked,
     compressionTrigger: Number(el.compressionTriggerInput.value),
@@ -472,18 +466,10 @@ function updateModelUI() {
     if (!state.running) {
       el.costDisplay.textContent = `${sym}0.000`;
     }
-    if (el.textOutputHelp) {
-      el.textOutputHelp.textContent =
-        "说明：此省 Token 开关仅对 Gemini 3.5 生效（阿里云 Qwen3.8 接口强制要求语音模式必须同时返回文本，不支持纯语音模式）。";
-    }
   } else {
     el.modelDescription.textContent = `${modelSpec.description}（基础流式单价约 $${modelSpec.base_usd_per_min.toFixed(4)}/分钟）`;
     if (!state.running) {
       el.costDisplay.textContent = "$0.000";
-    }
-    if (el.textOutputHelp) {
-      el.textOutputHelp.textContent =
-        "默认关闭以省去全部输入/输出文本转写 Token（纯语音播报）；勾选后开启实时双语字幕、日志存档及自动圣经卡片。";
     }
   }
 
@@ -1647,7 +1633,6 @@ async function startSession() {
           ? el.scriptureAutoDetectCheckbox.checked
           : true,
         echo_target_language: el.echoTargetCheckbox.checked,
-        enable_text_output: Boolean(el.enableTextOutputCheckbox?.checked),
         compression_trigger_tokens: Number(el.compressionTriggerInput.value || 4500),
         compression_target_tokens: Number(el.compressionTargetInput.value || 2500),
         save_transcript: el.saveTranscriptCheckbox.checked,
@@ -1677,17 +1662,8 @@ async function startSession() {
     } else if (msg.type === "audio_turn") {
       state.activeAudioTurnId = msg.turn_id;
     } else if (msg.type === "status") {
-      if (msg.enable_text_output === false) {
-        el.logFileHint.textContent =
-          "纯语音省 Token 模式运行中（已关闭文本输出；如需实时字幕或圣经卡片，请停止后勾选「开启文本输出」）";
-        if (el.targetEmptyState && !el.targetEmptyState.classList.contains("hidden")) {
-          el.targetEmptyState.textContent =
-            "当前为纯语音省 Token 模式（已关闭文本转写以节省 Token，语音仍正常播报并广播给手机端）。如需实时字幕或自动圣经卡片，请停止后勾选左侧「开启文本输出」。";
-        }
-      } else if (msg.log_file) {
+      if (msg.log_file) {
         el.logFileHint.textContent = `双语字幕已自动记录至 logs/${msg.log_file}（语音播报时自动高亮）`;
-      } else if (msg.state === "live") {
-        el.logFileHint.textContent = "语音输出时对应字幕将自动高亮显示";
       }
       if (msg.stats) {
         updateStats(msg.stats);
@@ -1982,12 +1958,6 @@ async function init() {
       prefs.scriptureAutoDetect !== undefined ? Boolean(prefs.scriptureAutoDetect) : true;
   }
   el.mixerCleanMode.checked = Boolean(prefs.mixerCleanMode);
-  if (el.enableTextOutputCheckbox) {
-    el.enableTextOutputCheckbox.checked =
-      prefs.enableTextOutput !== undefined
-        ? Boolean(prefs.enableTextOutput)
-        : Boolean(cfg.defaults?.enable_text_output);
-  }
   el.echoTargetCheckbox.checked =
     prefs.echoTarget !== undefined ? Boolean(prefs.echoTarget) : cfg.defaults.echo_target_language;
   el.saveTranscriptCheckbox.checked =
@@ -2137,14 +2107,11 @@ async function init() {
     el.dashscopeWorkspaceInput,
     el.glossaryInput,
     el.rulesInput,
-    el.enableTextOutputCheckbox,
     el.echoTargetCheckbox,
     el.saveTranscriptCheckbox,
     el.compressionTriggerInput,
     el.compressionTargetInput,
-  ]
-    .filter(Boolean)
-    .forEach((node) => node.addEventListener("change", savePrefs));
+  ].forEach((node) => node.addEventListener("change", savePrefs));
 
   el.resetRulesBtn.addEventListener("click", () => {
     const spec = getDirectionSpec();

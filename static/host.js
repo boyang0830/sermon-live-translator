@@ -36,7 +36,6 @@ const el = {
   vuFill: document.getElementById("vuFill"),
   vuPct: document.getElementById("vuPct"),
   monitorAudioToggle: document.getElementById("monitorAudioToggle"),
-  enableTextOutputToggle: document.getElementById("enableTextOutputToggle"),
 
   miniQrImg: document.getElementById("miniQrImg"),
   qrListenerBadge: document.getElementById("qrListenerBadge"),
@@ -117,7 +116,6 @@ function savePrefs() {
         bibleVersion: el.bibleVersionSelect?.value || "ESV",
         scripturePassage: el.scripturePassageInput?.value || "",
         context: el.contextInput.value,
-        enableTextOutput: Boolean(el.enableTextOutputToggle?.checked),
       })
     );
   } catch {
@@ -214,14 +212,12 @@ function setUiState(mode, subtitle) {
     el.liveActions.classList.remove("hidden");
     el.pauseBtn.textContent = "暂停（唱诗/祷告）";
     el.modelSelect.disabled = true;
-    if (el.enableTextOutputToggle) el.enableTextOutputToggle.disabled = true;
   } else if (mode === "connecting") {
     el.statusDot.classList.add("connecting");
     el.statusText.textContent = "连接中";
     el.startBtn.classList.add("hidden");
     el.liveActions.classList.remove("hidden");
     el.modelSelect.disabled = true;
-    if (el.enableTextOutputToggle) el.enableTextOutputToggle.disabled = true;
   } else if (mode === "paused") {
     el.statusDot.classList.add("paused");
     el.statusText.textContent = "已暂停";
@@ -231,7 +227,6 @@ function setUiState(mode, subtitle) {
     el.startBtn.classList.remove("hidden");
     el.liveActions.classList.add("hidden");
     el.modelSelect.disabled = false;
-    if (el.enableTextOutputToggle) el.enableTextOutputToggle.disabled = false;
   }
   if (subtitle) {
     el.statusSubtitle.textContent = subtitle;
@@ -426,7 +421,6 @@ async function startBroadcast() {
         qwen_voice_mode: "clone_once",
         qwen_vad_mode: "sermon_fast",
         save_transcript: true,
-        enable_text_output: Boolean(el.enableTextOutputToggle?.checked),
         mute_soundbooth_audio: !el.monitorAudioToggle.checked,
       })
     );
@@ -454,15 +448,7 @@ async function startBroadcast() {
       if (msg.stats) updateCost(msg.stats);
       if (msg.state === "live") {
         showAlert("");
-        if (msg.enable_text_output === false) {
-          setUiState("live", "纯语音省 Token 广播中（已关闭文本输出）");
-          if (el.captionEmpty && !el.captionEmpty.classList.contains("hidden")) {
-            el.captionEmpty.textContent =
-              "当前为纯语音省 Token 模式（扫码听众仍正常收听语音；如需字幕预览与圣经卡，请停止后勾选「开启文本字幕输出」）。";
-          }
-        } else {
-          setUiState("live", "正在实时广播给扫码听众（放桌中间即可）");
-        }
+        setUiState("live", "正在实时广播给扫码听众（放桌中间即可）");
       } else if (msg.state === "paused") {
         setUiState("paused", "已暂停收音（唱诗/祷告中）");
       } else if (msg.state === "stopped") {
@@ -665,12 +651,6 @@ async function loadAuthorizedWorkspace() {
     el.scripturePassageInput.value = prefs.scripturePassage || "";
   }
   el.contextInput.value = prefs.context || "";
-  if (el.enableTextOutputToggle) {
-    el.enableTextOutputToggle.checked =
-      prefs.enableTextOutput !== undefined
-        ? Boolean(prefs.enableTextOutput)
-        : Boolean(cfg.defaults?.enable_text_output);
-  }
 
   await refreshBroadcastStatus();
   clearInterval(state.pollHandle);
@@ -688,9 +668,6 @@ async function init() {
   }
   if (el.scripturePassageInput) {
     el.scripturePassageInput.addEventListener("change", savePrefs);
-  }
-  if (el.enableTextOutputToggle) {
-    el.enableTextOutputToggle.addEventListener("change", savePrefs);
   }
   if (el.dismissHostScriptureBtn) {
     el.dismissHostScriptureBtn.addEventListener("click", async () => {
