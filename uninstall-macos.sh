@@ -10,6 +10,7 @@
 set -euo pipefail
 
 INSTALL_DIR="${HOME}/sermon-live-translator"
+APP_BUNDLE="${HOME}/Desktop/Sermon Live Translator.app"
 LAUNCHER="${HOME}/Desktop/Sermon Live Translator.command"
 
 echo ""
@@ -37,7 +38,7 @@ prompt_yes_no() {
 
 echo "This will remove:"
 echo "  - App folder:      ${INSTALL_DIR} (including .venv, .env, logs)"
-echo "  - Desktop icon:    ${LAUNCHER}"
+echo "  - Desktop icon:    ${APP_BUNDLE}"
 echo ""
 
 if [ "${CONFIRM_UNINSTALL:-}" != "1" ]; then
@@ -55,12 +56,20 @@ pkill -f "${INSTALL_DIR}/start.sh" >/dev/null 2>&1 || true
 sleep 0.5
 echo "  Done."
 
-# 2. Remove Desktop launcher
+# 2. Remove Desktop launcher (.app and legacy .command)
 echo "[2/4] Removing Desktop launcher..."
+REMOVED_ANY=0
+if [ -d "$APP_BUNDLE" ]; then
+  rm -rf "$APP_BUNDLE"
+  echo "  Removed: ${APP_BUNDLE}"
+  REMOVED_ANY=1
+fi
 if [ -f "$LAUNCHER" ]; then
   rm -f "$LAUNCHER"
   echo "  Removed: ${LAUNCHER}"
-else
+  REMOVED_ANY=1
+fi
+if [ "$REMOVED_ANY" -eq 0 ]; then
   echo "  Not found (already removed)."
 fi
 

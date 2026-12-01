@@ -411,6 +411,10 @@ try {
         $shortcut.TargetPath = Join-Path $InstallDir "start.bat"
         $shortcut.WorkingDirectory = $InstallDir
         $shortcut.Description = "Start Sermon Live Translator (Soundbooth + Congregation Broadcast)"
+        $iconPath = Join-Path $InstallDir "static\app-icon.ico"
+        if (Test-Path $iconPath) {
+            $shortcut.IconLocation = "$iconPath,0"
+        }
         $shortcut.Save()
         Write-Host "  Desktop shortcut created: $shortcutPath" -ForegroundColor Green
     } catch {

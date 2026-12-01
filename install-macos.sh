@@ -269,23 +269,64 @@ except Exception:
   fi
 fi
 
-# 6. Create double-clickable macOS Desktop launcher
-echo "[6/6] Creating Desktop launcher..."
-LAUNCHER="${HOME}/Desktop/Sermon Live Translator.command"
-cat > "$LAUNCHER" <<EOF
+# 6. Create native macOS Desktop .app launcher with custom church logo icon
+echo "[6/6] Creating Desktop app launcher with custom icon..."
+CMD_HELPER="${INSTALL_DIR}/start-desktop.command"
+cat > "$CMD_HELPER" <<EOF
 #!/usr/bin/env bash
 cd "${INSTALL_DIR}"
 AUTO_OPEN=1 exec ./start.sh
 EOF
-chmod +x "$LAUNCHER"
-echo "  Desktop launcher created: ${LAUNCHER}"
+chmod +x "$CMD_HELPER"
+
+APP_BUNDLE="${HOME}/Desktop/Sermon Live Translator.app"
+LEGACY_CMD="${HOME}/Desktop/Sermon Live Translator.command"
+rm -rf "$APP_BUNDLE" "$LEGACY_CMD"
+mkdir -p "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Resources"
+
+cat > "${APP_BUNDLE}/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key>
+  <string>Sermon Live Translator</string>
+  <key>CFBundleDisplayName</key>
+  <string>Sermon Live Translator</string>
+  <key>CFBundleIdentifier</key>
+  <string>org.church.sermon-live-translator</string>
+  <key>CFBundleVersion</key>
+  <string>1.0</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleExecutable</key>
+  <string>launcher</string>
+  <key>CFBundleIconFile</key>
+  <string>app-icon</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>11.0</string>
+</dict>
+</plist>
+PLIST
+
+if [ -f "${INSTALL_DIR}/static/app-icon.icns" ]; then
+  cp "${INSTALL_DIR}/static/app-icon.icns" "${APP_BUNDLE}/Contents/Resources/app-icon.icns"
+fi
+
+cat > "${APP_BUNDLE}/Contents/MacOS/launcher" <<EOF
+#!/usr/bin/env bash
+exec open -a Terminal "${CMD_HELPER}"
+EOF
+chmod +x "${APP_BUNDLE}/Contents/MacOS/launcher"
+touch "$APP_BUNDLE"
+echo "  Desktop app created: ${APP_BUNDLE}"
 
 echo ""
 echo "============================================================"
 echo "  Installation Complete!"
 echo "  Install folder: ${INSTALL_DIR}"
 echo "  Next steps:"
-echo "    1. Double-click 'Sermon Live Translator.command' on your Desktop"
+echo "    1. Double-click 'Sermon Live Translator' on your Desktop"
 echo "    2. Enter your DASHSCOPE_API_KEY / GEMINI_API_KEY in the web UI"
 echo "============================================================"
 echo ""
@@ -303,5 +344,5 @@ fi
 
 if [ "$SHOULD_LAUNCH" -eq 1 ] && command -v open >/dev/null 2>&1; then
   echo "Launching Sermon Live Translator..."
-  open "$LAUNCHER"
+  open "$APP_BUNDLE"
 fi

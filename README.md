@@ -140,7 +140,7 @@ flowchart LR
 curl -fsSL https://raw.githubusercontent.com/boyang0830/sermon-live-translator/main/install-macos.sh | bash
 ```
 
-安装完成后，以后每次只需**双击桌面上的 `Sermon Live Translator.command` 图标**（或在项目目录运行 `./start.sh`），会自动启动服务并打开 Chrome / Edge 音控台。
+安装完成后，以后每次只需**双击桌面带蓝色十字架 Logo 的 `Sermon Live Translator` 图标**（或在项目目录运行 `./start.sh`），会自动启动服务并打开 Chrome / Edge 音控台。
 
 #### Windows 10 / 11（全新电脑一行命令全自动安装）
 按 **`Win + X`** 打开 **终端（PowerShell）**，粘贴运行下面这一行命令即可自动完成 **`uv` + 独立便携 Python 3.12 + 全部依赖 + `cloudflared`（5G 穿透）+ 自动放行局域网 8765 端口防火墙 + 自动检测安装虚拟声卡 VB-Cable + 桌面快捷方式 + 自动启动**：
