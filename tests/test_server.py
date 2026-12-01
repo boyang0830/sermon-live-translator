@@ -893,7 +893,7 @@ def test_batch_multi_book_scripture_fetch_and_deduplication(monkeypatch):
     # Mock fetch_remote to verify multi-book fetch & overlapping verse line dedup
     resolver = bible_scripture.ScriptureResolver()
 
-    async def fake_fetch(ref_str, version=None):
+    async def fake_fetch(ref_str, version=None, direction=None):
         if "John 3:16" in ref_str:
             return {
                 "reference": "John 3:16",
@@ -979,3 +979,86 @@ def test_qwen_scripture_cuv_phrase_injection(monkeypatch):
         en_zh["Therefore, there is now no condemnation for those who are in Christ Jesus,"]
         == "如今，那些在基督耶稣里的就不定罪了。"
     )
+
+
+def test_en_zh_spoken_english_refs_and_chinese_cuv_scripture_card(monkeypatch):
+    import bible_scripture
+
+    # Spoken English number words and "Book ch verse v" (without "chapter") must all parse
+    refs = bible_scripture.extract_bible_references(
+        "Let us read John chapter three, verse sixteen, Romans 8, verse 1, "
+        "and Psalm twenty-three verses one through three.",
+        require_verse=True,
+    )
+    assert [r.canonical for r in refs] == ["John 3:16", "Romans 8:1", "Psalms 23:1-3"]
+    assert [r.zh_canonical for r in refs] == ["约翰福音 3:16", "罗马书 8:1", "诗篇 23:1-3"]
+
+    # Preloaded Chinese 和合本 indexing + en-zh live broadcast card
+    async def fake_cuv_chapter(book, ch):
+        if (book, ch) == ("John", 3):
+            return {16: "神爱世人，甚至将他的独生子赐给他们，叫一切信他的，不至灭亡，反得永生。"}
+        return {}
+
+    monkeypatch.setattr(server.broadcast_hub.scripture_resolver, "fetch_cuv_chapter", fake_cuv_chapter)
+    server.broadcast_hub.scripture_resolver._cache.clear()
+    server.broadcast_hub.room_pin = ""
+    server.broadcast_hub.public_url = ""
+
+    client = TestClient(server.app)
+
+    # 1. Preload fetch endpoint with direction="en-zh" returns Chinese 和合本
+    r_fetch = client.post(
+        "/api/scripture/fetch",
+        json={"reference": "John 3:16", "version": "NIV", "direction": "en-zh"},
+    )
+    assert r_fetch.status_code == 200
+    fdata = r_fetch.json()
+    assert fdata["version"] == "和合本"
+    assert fdata["reference"] == "约翰福音 3:16"
+    assert "神爱世人" in fdata["text"]
+    assert "[约翰福音 3:16]" in fdata["preload_text"]
+
+    # 2. Live en-zh broadcast: English speaker says "John 3 verse 16" -> emits Chinese 和合本 card!
+    with client.websocket_connect("/ws/broadcast") as sb_ws:
+        assert sb_ws.receive_json()["type"] == "listener_count"
+        sb_ws.send_json(
+            {
+                "type": "broadcast_start",
+                "model": "qwen3.8-livetranslate-flash-realtime",
+                "direction": "en-zh",
+                "transport": "webrtc",
+                "bible_version": "NIV",
+                "scripture_passage": "",
+                "scripture_auto_detect": True,
+            }
+        )
+
+        with client.websocket_connect("/ws/listen") as phone:
+            w = phone.receive_json()
+            assert w["type"] == "welcome"
+            assert w["direction"] == "en-zh"
+
+            sb_ws.send_json(
+                {
+                    "type": "input_transcript_replace",
+                    "turn_id": 1,
+                    "text": "Today let's read John 3, verse 16 together.",
+                    "stash": "",
+                }
+            )
+
+            def wait_for_type(ws, target_type):
+                for _ in range(8):
+                    m = ws.receive_json()
+                    if m.get("type") == target_type:
+                        return m
+                raise AssertionError(f"Did not receive {target_type}")
+
+            sb_card = wait_for_type(sb_ws, "scripture_card")
+            ph_card = wait_for_type(phone, "scripture_card")
+            assert sb_card["reference"] == "约翰福音 3:16"
+            assert sb_card["version"] == "和合本"
+            assert "神爱世人" in sb_card["text"]
+            assert ph_card["reference"] == "约翰福音 3:16"
+            assert ph_card["version"] == "和合本"
+            assert ph_card["text"] == sb_card["text"]

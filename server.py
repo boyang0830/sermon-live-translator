@@ -693,8 +693,9 @@ def build_system_instruction(
         ]
         compact_passage = " ".join(clean_lines)[:900]
         if compact_passage:
+            ref_label = "和合本 / CUV" if direction == "en-zh" else ver_spec["id"]
             sections.append(
-                f"Reference wording for today's Bible passages ({ver_spec['id']}):\n"
+                f"Reference wording for today's Bible passages ({ref_label}):\n"
                 f"{compact_passage}"
             )
 
@@ -1123,9 +1124,12 @@ class BroadcastHub:
         bible_version: str = "ESV",
         scripture_passage: str = "",
         auto_detect: bool = True,
+        direction: str = "zh-en",
     ) -> int:
         self.scripture_auto_detect = bool(auto_detect)
-        return self.scripture_resolver.configure(bible_version, scripture_passage)
+        return self.scripture_resolver.configure(
+            bible_version, scripture_passage, direction=direction
+        )
 
     async def clear_scripture(self) -> None:
         self.active_scripture = None
@@ -2680,6 +2684,7 @@ async def ws_translate(websocket: WebSocket) -> None:
                     bible_version=bible_version,
                     scripture_passage=scripture_passage,
                     auto_detect=scripture_auto_detect,
+                    direction=direction,
                 )
 
                 if model_spec["provider"] == "dashscope":
@@ -3196,14 +3201,16 @@ async def ws_broadcast(websocket: WebSocket) -> None:
 
             msg_type = payload.get("type")
             if msg_type == "broadcast_start":
+                b_direction = payload.get("direction") or "zh-en"
                 broadcast_hub.configure_scripture(
                     bible_version=(payload.get("bible_version") or "ESV").strip().upper(),
                     scripture_passage=payload.get("scripture_passage") or "",
                     auto_detect=bool(payload.get("scripture_auto_detect", True)),
+                    direction=b_direction,
                 )
                 await broadcast_hub.start_session(
                     model=payload.get("model") or DEFAULT_MODEL_ID,
-                    direction=payload.get("direction") or "zh-en",
+                    direction=b_direction,
                     transport=payload.get("transport") or "webrtc",
                     source_ws=websocket,
                 )
@@ -3322,11 +3329,14 @@ async def api_scripture_fetch(request: Request) -> JSONResponse:
 
     ref_str = (payload.get("reference") or "").strip()
     version = (payload.get("version") or "ESV").strip().upper()
+    direction = (payload.get("direction") or "zh-en").strip().lower()
     if not ref_str:
         return JSONResponse({"error": "请输入经文引用（如 罗马书 8:1-4 或 Romans 8:1-4）"}, status_code=400)
 
     try:
-        data = await broadcast_hub.scripture_resolver.fetch_many_remote(ref_str, version)
+        data = await broadcast_hub.scripture_resolver.fetch_many_remote(
+            ref_str, version, direction=direction
+        )
         return JSONResponse(data)
     except Exception as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)

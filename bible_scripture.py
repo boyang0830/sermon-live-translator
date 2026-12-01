@@ -180,6 +180,10 @@ _BOOK_ALIASES: list[tuple[str, list[str]]] = [
 BOOK_TO_NUMBER: dict[str, int] = {
     _canonical: _idx for _idx, (_canonical, _) in enumerate(_BOOK_ALIASES, start=1)
 }
+# Canonical English book name -> standard Chinese Union Version (和合本简体) book name
+BOOK_TO_ZH: dict[str, str] = {
+    _canonical: _aliases[0] for _canonical, _aliases in _BOOK_ALIASES
+}
 
 _ALIAS_TO_BOOK: dict[str, str] = {}
 _ZH_ALIASES: list[str] = []
@@ -213,17 +217,62 @@ _ZH_REF_RE = re.compile(
     rf")"
 )
 
+_EN_NUM_WORDS: dict[str, int] = {
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+    "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+    "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15,
+    "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19,
+    "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50,
+    "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
+}
+
+_EN_NUM_TOKEN_PAT = (
+    r"(?:\d{1,3}|"
+    r"(?:one\s+hundred(?:\s+and)?\s+)?"
+    r"(?:(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[-\s]+(?:one|two|three|four|five|six|seven|eight|nine))?"
+    r"|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen"
+    r"|one|two|three|four|five|six|seven|eight|nine))"
+)
+
 # English spoken/written reference patterns:
-#   - Romans 8:1-4 / 1 Corinthians 13:4 / John chapter 3 verse 16 / Psalm 23 verse 1 to 3
+#   - Romans 8:1-4 / 1 Corinthians 13:4
+#   - John chapter 3 verse 16 / John chapter three, verse sixteen
+#   - Romans 8, verse 1 / Psalm 23 verses 1 to 3 / John 3 verse 16
 _EN_REF_RE = re.compile(
     rf"\b(?P<book>{_EN_BOOK_PAT})\.?\s*"
     rf"(?:"
     rf"(?P<ch1>\d{{1,3}})\s*:\s*(?P<v1>\d{{1,3}})(?:\s*[-–—]\s*(?P<v2>\d{{1,3}}))?"
     rf"|"
-    rf"chapter\s+(?P<ch2>\d{{1,3}})(?:\s*,?\s*verses?\s+(?P<v3>\d{{1,3}})(?:\s*(?:to|through|-|–)\s*(?P<v4>\d{{1,3}}))?)?"
+    rf"(?:chapter\s+)?(?P<ch2>{_EN_NUM_TOKEN_PAT})\s*,?\s*verses?\s+(?P<v3>{_EN_NUM_TOKEN_PAT})(?:\s*(?:to|through|thru|and|-|–)\s*(?P<v4>{_EN_NUM_TOKEN_PAT}))?"
+    rf"|"
+    rf"chapter\s+(?P<ch3>{_EN_NUM_TOKEN_PAT})"
     rf")\b",
     re.IGNORECASE,
 )
+
+
+def parse_en_number(token: str | None) -> int | None:
+    """Parse an Arabic integer or spoken English number word (1..199, e.g. 'twenty-three' -> 23)."""
+    if not token:
+        return None
+    s = token.strip().lower()
+    if not s:
+        return None
+    if s.isdigit():
+        val = int(s)
+        return val if 1 <= val <= 199 else None
+    words = [w for w in re.split(r"[\s-]+", s) if w and w != "and"]
+    if not words:
+        return None
+    total = 0
+    for w in words:
+        if w == "hundred":
+            total = (total or 1) * 100
+        elif w in _EN_NUM_WORDS:
+            total += _EN_NUM_WORDS[w]
+        else:
+            return None
+    return total if 1 <= total <= 199 else None
 
 _ZH_DIGITS = {
     "零": 0, "〇": 0,
@@ -283,6 +332,16 @@ class BibleReference:
         return f"{self.book} {self.chapter}:{self.verse_start}"
 
     @property
+    def zh_canonical(self) -> str:
+        zh_book = BOOK_TO_ZH.get(self.book, self.book)
+        if self.verse_start is None:
+            return f"{zh_book} {self.chapter}章"
+        if self.verse_end and self.verse_end > self.verse_start:
+            capped_end = min(self.verse_end, self.verse_start + 7)
+            return f"{zh_book} {self.chapter}:{self.verse_start}-{capped_end}"
+        return f"{zh_book} {self.chapter}:{self.verse_start}"
+
+    @property
     def query_ref(self) -> str:
         """Concrete verse reference for live card lookup (defaults chapter-only mention to v1-3)."""
         if self.verse_start is None:
@@ -330,13 +389,17 @@ def extract_bible_references(text: str, require_verse: bool = False) -> list[Bib
 
     for m in _EN_REF_RE.finditer(text):
         if m.group("ch1"):
-            ch = parse_zh_number(m.group("ch1"))
-            v1 = parse_zh_number(m.group("v1"))
-            v2 = parse_zh_number(m.group("v2"))
+            ch = parse_en_number(m.group("ch1"))
+            v1 = parse_en_number(m.group("v1"))
+            v2 = parse_en_number(m.group("v2"))
+        elif m.group("ch2"):
+            ch = parse_en_number(m.group("ch2"))
+            v1 = parse_en_number(m.group("v3"))
+            v2 = parse_en_number(m.group("v4"))
         else:
-            ch = parse_zh_number(m.group("ch2"))
-            v1 = parse_zh_number(m.group("v3"))
-            v2 = parse_zh_number(m.group("v4"))
+            ch = parse_en_number(m.group("ch3"))
+            v1 = None
+            v2 = None
         matches_with_pos.append((m.start(), m.group("book"), ch, v1, v2))
 
     # Preserve original left-to-right order across mixed Chinese + English references
@@ -399,9 +462,9 @@ def index_preloaded_scripture(passage_text: str) -> dict[tuple[str, int, int], s
     current_book: str | None = None
     current_chapter: int | None = None
 
-    # Line-by-line pass first (handles "[Romans 8:1] text", "Romans 8:1 text", and headers)
+    # Line-by-line pass first (handles "[Romans 8:1] text", "[约翰福音 3:16] text", and headers)
     explicit_line_re = re.compile(
-        rf"^\s*\[?\s*(?P<book>{_EN_BOOK_PAT})\.?\s+(?P<ch>\d{{1,3}})\s*:\s*(?P<v>\d{{1,3}})\s*\]?\s*[:\-–—]?\s*(?P<body>.+)$",
+        rf"^\s*\[?\s*(?P<book>{_EN_BOOK_PAT}|{_ZH_BOOK_PAT})\.?\s*(?P<ch>\d{{1,3}})\s*[:：]\s*(?P<v>\d{{1,3}})\s*\]?\s*[:：\-–—]?\s*(?P<body>.+)$",
         re.IGNORECASE,
     )
     en_chapter_header_re = re.compile(
@@ -554,18 +617,20 @@ def _classify_api_bible_version(entry: dict[str, Any]) -> tuple[str, int] | None
     return None
 
 
+def _has_cjk(text: str) -> bool:
+    return any("\u4e00" <= ch <= "\u9fff" for ch in (text or ""))
+
+
 class ScriptureResolver:
     """
-    Resolves Bible references into authoritative English verses with multi-tier lookup:
-      1. Today's preloaded passage map (0ms, 100% verbatim ESV/NIV/etc. pasted by soundbooth)
-      2. In-memory LRU cache (0ms for repeated mentions during a sermon)
-      3. Official Crossway ESV API (if ESV_API_KEY set & ESV selected)
-      4. Official API.Bible REST API (if API_BIBLE_KEY set & version enabled on user's app: NIV/NLT/NASB/NKJV/BSB/KJV/WEB)
-      5. Free public-domain fallback: bible-api.com (BSB / KJV / WEB)
+    Resolves Bible references into authoritative verses with multi-tier lookup:
+      - In zh-en mode: English authoritative verse (Preloaded -> ESV API -> API.Bible NIV -> bible-api KJV/WEB)
+      - In en-zh mode: Simplified Chinese Union Version (Preloaded 和合本 -> free Public Domain 和合本简体)
     """
 
     def __init__(self) -> None:
         self.version: str = "ESV"
+        self.direction: str = "zh-en"
         self.preloaded_verses: dict[tuple[str, int, int], str] = {}
         self._cache: dict[tuple[str, str], dict[str, Any]] = {}
         self._cuv_chapters: dict[tuple[str, int], dict[int, str]] = {}
@@ -573,9 +638,15 @@ class ScriptureResolver:
         self._api_bible_catalog_key: str = ""
         self._api_bible_catalog_ts: float = 0.0
 
-    def configure(self, version: str = "ESV", passage_text: str = "") -> int:
+    def configure(
+        self,
+        version: str = "ESV",
+        passage_text: str = "",
+        direction: str = "zh-en",
+    ) -> int:
         clean_ver = (version or "ESV").strip().upper()
         self.version = clean_ver if clean_ver in BIBLE_VERSION_MAP else "ESV"
+        self.direction = "en-zh" if direction == "en-zh" else "zh-en"
         self.preloaded_verses = index_preloaded_scripture(passage_text)
         return len(self.preloaded_verses)
 
@@ -586,13 +657,23 @@ class ScriptureResolver:
         v_end = min(ref.verse_end or v_start, v_start + 7)
         if ref.verse_start is None:
             v_end = v_start + 2
+        want_zh = self.direction == "en-zh"
         collected: list[str] = []
         for v in range(v_start, v_end + 1):
             txt = self.preloaded_verses.get((ref.book, ref.chapter, v))
-            if txt:
+            if txt and (_has_cjk(txt) == want_zh):
                 collected.append(f"[{v}] {txt}" if v_end > v_start else txt)
         if not collected:
             return None
+        if want_zh:
+            zh_book = BOOK_TO_ZH.get(ref.book, ref.book)
+            ref_label = ref.zh_canonical if ref.verse_start else f"{zh_book} {ref.chapter}:1-{len(collected)}"
+            return {
+                "reference": ref_label,
+                "version": "和合本",
+                "text": " ".join(collected),
+                "source": "preloaded",
+            }
         return {
             "reference": ref.canonical if ref.verse_start else f"{ref.book} {ref.chapter}:1-{len(collected)}",
             "version": self.version,
@@ -679,26 +760,89 @@ class ScriptureResolver:
                 "source": "api_bible",
             }
 
-    async def fetch_remote(self, ref_str: str, version: str | None = None) -> dict[str, Any]:
+    def _parse_single_ref(self, ref_str: str) -> BibleReference | None:
+        refs = extract_bible_references(ref_str, require_verse=False)
+        if refs:
+            return refs[0]
+        m_ch = re.match(
+            rf"^\s*(?P<book>{_EN_BOOK_PAT}|{_ZH_BOOK_PAT})\.?\s*(?P<ch>\d{{1,3}})\s*$",
+            ref_str.strip(),
+            re.IGNORECASE,
+        )
+        if m_ch:
+            book = _ALIAS_TO_BOOK.get(m_ch.group("book").strip().lower())
+            ch = int(m_ch.group("ch"))
+            if book and 1 <= ch <= 150:
+                return BibleReference(book=book, chapter=ch)
+        return None
+
+    async def fetch_cuv_remote(self, ref_str: str) -> dict[str, Any]:
+        """Fetch Simplified Chinese Union Version (和合本简体) passage for en-zh mode."""
+        parsed_ref = self._parse_single_ref(ref_str)
+        if parsed_ref is None:
+            raise ValueError(f"无法识别经文引用「{ref_str}」（如 John 3:16 或 罗马书 8:1-2）")
+
+        cache_key = ("CUV", parsed_ref.query_ref.lower())
+        if cache_key in self._cache:
+            return self._cache[cache_key]
+
+        chapter_map = await self.fetch_cuv_chapter(parsed_ref.book, parsed_ref.chapter)
+        if not chapter_map:
+            raise RuntimeError(f"暂无法获取中文和合本「{parsed_ref.zh_canonical}」，请检查网络连接")
+
+        v_start = parsed_ref.verse_start or 1
+        v_end = (
+            min(parsed_ref.verse_end, v_start + 15)
+            if parsed_ref.verse_end and parsed_ref.verse_end >= v_start
+            else (v_start if parsed_ref.verse_start is not None else v_start + 2)
+        )
+        zh_book = BOOK_TO_ZH.get(parsed_ref.book, parsed_ref.book)
+        picked: list[tuple[int, str]] = []
+        for v in range(v_start, v_end + 1):
+            txt = chapter_map.get(v)
+            if txt:
+                picked.append((v, txt))
+
+        if not picked:
+            raise RuntimeError(f"和合本中未找到「{parsed_ref.zh_canonical}」")
+
+        card_text = " ".join(
+            f"[{v}] {txt}" if len(picked) > 1 else txt for v, txt in picked[:8]
+        )
+        preload_text = "\n".join(
+            f"[{zh_book} {parsed_ref.chapter}:{v}] {txt}" for v, txt in picked[:16]
+        )
+        ref_label = (
+            parsed_ref.zh_canonical
+            if parsed_ref.verse_start is not None
+            else f"{zh_book} {parsed_ref.chapter}:{picked[0][0]}-{picked[-1][0]}"
+        )
+        result = {
+            "reference": ref_label,
+            "version": "和合本",
+            "requested_version": "CUV",
+            "text": card_text,
+            "preload_text": preload_text,
+            "source": "cuv_api",
+        }
+        self._cache[cache_key] = result
+        return result
+
+    async def fetch_remote(
+        self,
+        ref_str: str,
+        version: str | None = None,
+        direction: str | None = None,
+    ) -> dict[str, Any]:
+        if (direction or "").strip().lower() == "en-zh" or (version or "").strip().upper() == "CUV":
+            return await self.fetch_cuv_remote(ref_str)
+
         ver = (version or self.version or "ESV").strip().upper()
         if ver not in BIBLE_VERSION_MAP:
             ver = "ESV"
 
         # Normalize Chinese or English reference string (including chapter-only English like "Romans 8")
-        refs = extract_bible_references(ref_str, require_verse=False)
-        parsed_ref: BibleReference | None = refs[0] if refs else None
-        if parsed_ref is None:
-            m_ch = re.match(
-                rf"^\s*(?P<book>{_EN_BOOK_PAT})\.?\s+(?P<ch>\d{{1,3}})\s*$",
-                ref_str.strip(),
-                re.IGNORECASE,
-            )
-            if m_ch:
-                book = _ALIAS_TO_BOOK.get(m_ch.group("book").strip().lower())
-                ch = int(m_ch.group("ch"))
-                if book and 1 <= ch <= 150:
-                    parsed_ref = BibleReference(book=book, chapter=ch)
-
+        parsed_ref = self._parse_single_ref(ref_str)
         query_ref = parsed_ref.query_ref if parsed_ref else ref_str.strip()
         if not query_ref:
             raise ValueError("请输入有效的圣经经文引用（例如 罗马书 8:1-4 或 Romans 8:1-4）")
@@ -805,7 +949,12 @@ class ScriptureResolver:
         self._cache[cache_key] = result
         return result
 
-    async def fetch_many_remote(self, ref_str: str, version: str | None = None) -> dict[str, Any]:
+    async def fetch_many_remote(
+        self,
+        ref_str: str,
+        version: str | None = None,
+        direction: str | None = None,
+    ) -> dict[str, Any]:
         """
         Fetch one or multiple Bible passages in a single call (different books/chapters supported)
         and deduplicate any overlapping verse lines in order.
@@ -815,7 +964,7 @@ class ScriptureResolver:
         refs = parse_batch_references(ref_str)
         if len(refs) <= 1:
             single_query = refs[0].query_ref if refs else ref_str.strip()
-            data = await self.fetch_remote(single_query, version)
+            data = await self.fetch_remote(single_query, version, direction=direction)
             return {
                 **data,
                 "references": [data["reference"]],
@@ -824,7 +973,7 @@ class ScriptureResolver:
             }
 
         # Fetch all distinct passages concurrently while preserving input order
-        tasks = [self.fetch_remote(r.query_ref, version) for r in refs]
+        tasks = [self.fetch_remote(r.query_ref, version, direction=direction) for r in refs]
         results = await asyncio.gather(*tasks, return_exceptions=True)
 
         succeeded: list[dict[str, Any]] = []
@@ -877,13 +1026,15 @@ class ScriptureResolver:
         }
 
     async def resolve_for_live_card(self, ref: BibleReference) -> dict[str, Any] | None:
-        # 1. Instant 0ms match against today's preloaded ESV/NIV passage
+        # 1. Instant 0ms match against today's preloaded passage (language-matched to active direction)
         preloaded = self.lookup_preloaded(ref)
         if preloaded:
             return preloaded
-        # 2. Live remote fetch (cached)
+        # 2. Live remote fetch (cached): Chinese CUV for en-zh, English NIV/ESV/KJV/WEB for zh-en
         try:
-            return await self.fetch_remote(ref.query_ref, self.version)
+            if self.direction == "en-zh":
+                return await self.fetch_cuv_remote(ref.query_ref)
+            return await self.fetch_remote(ref.query_ref, self.version, direction="zh-en")
         except Exception as exc:
             logger.debug("Live scripture lookup skipped for %s: %s", ref.canonical, exc)
             return None
@@ -950,16 +1101,41 @@ class ScriptureResolver:
         if not indexed:
             return {}
 
-        # Fetch all unique (book, chapter) Simplified CUV chapters concurrently
-        chapters = sorted({(book, ch) for book, ch, _ in indexed.keys()})[:12]
-        chap_results = await asyncio.gather(
-            *(self.fetch_cuv_chapter(book, ch) for book, ch in chapters),
-            return_exceptions=True,
-        )
+        # Split indexed verses into English vs Chinese preloaded entries
+        en_entries: dict[tuple[str, int, int], str] = {}
+        zh_entries: dict[tuple[str, int, int], str] = {}
+        for k, txt in indexed.items():
+            if _has_cjk(txt):
+                zh_entries[k] = txt
+            else:
+                en_entries[k] = txt
+
+        # Fetch missing Simplified CUV chapters for English preloaded verses
         cuv_by_chapter: dict[tuple[str, int], dict[int, str]] = {}
-        for key, res in zip(chapters, chap_results):
-            if isinstance(res, dict) and res:
-                cuv_by_chapter[key] = res
+        if en_entries:
+            chapters = sorted({(book, ch) for book, ch, _ in en_entries.keys()})[:12]
+            chap_results = await asyncio.gather(
+                *(self.fetch_cuv_chapter(book, ch) for book, ch in chapters),
+                return_exceptions=True,
+            )
+            for key, res in zip(chapters, chap_results):
+                if isinstance(res, dict) and res:
+                    cuv_by_chapter[key] = res
+
+        # Fetch missing English verses when user preloaded Chinese 和合本 verses (e.g. in en-zh mode)
+        en_fetched: dict[tuple[str, int, int], str] = {}
+        if zh_entries:
+            zh_keys = list(zh_entries.keys())[:24]
+            en_results = await asyncio.gather(
+                *(
+                    self.fetch_remote(f"{book} {ch}:{v}", self.version, direction="zh-en")
+                    for book, ch, v in zh_keys
+                ),
+                return_exceptions=True,
+            )
+            for k, res in zip(zh_keys, en_results):
+                if isinstance(res, dict) and res.get("text"):
+                    en_fetched[k] = str(res["text"])
 
         phrases: dict[str, str] = {}
 
@@ -973,9 +1149,11 @@ class ScriptureResolver:
             if len(phrases) < max_pairs:
                 phrases[s] = t
 
-        for (book, ch, v), en_raw in indexed.items():
-            zh_raw = cuv_by_chapter.get((book, ch), {}).get(v)
-            if not zh_raw:
+        for key in indexed.keys():
+            book, ch, v = key
+            en_raw = en_entries.get(key) or en_fetched.get(key)
+            zh_raw = zh_entries.get(key) or cuv_by_chapter.get((book, ch), {}).get(v)
+            if not en_raw or not zh_raw:
                 continue
             en_clean = re.sub(r"\s+", " ", en_raw).strip().strip('"“”')
             zh_clean = zh_raw.strip()

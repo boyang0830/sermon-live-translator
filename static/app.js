@@ -380,9 +380,29 @@ function applyDirection(directionId, persist = true) {
   el.glossaryLabel.textContent = `神学术语词典（corpus.phrases · ${spec.label}）`;
   el.rulesInput.value = state.rulesByDirection[spec.id] || spec.default_rules;
   el.glossaryInput.value = state.glossaryByDirection[spec.id] || spec.default_glossary;
+  updateScriptureDirectionHint();
 
   if (persist) {
     savePrefs();
+  }
+}
+
+function updateScriptureDirectionHint() {
+  if (!el.scriptureHelp) return;
+  if (state.direction === "en-zh") {
+    el.scriptureHelp.textContent =
+      "英译中模式：一键拉取与实时读经卡片自动使用中文《和合本》（免费公版，支持输入 John 3:16 或 约翰福音 3:16）。";
+    return;
+  }
+  const cfg = state.serverConfig || {};
+  const activeApis = [];
+  if (cfg.has_env_api_bible_key) activeApis.push("API.Bible（正版 NIV 等已开通译本）");
+  if (cfg.has_env_esv_key) activeApis.push("Crossway 官方 ESV");
+  if (activeApis.length > 0) {
+    el.scriptureHelp.textContent = `已启用 ${activeApis.join(" + ")}，并免费支持 KJV / WEB 直拉，也可直接粘贴任意译本原文。`;
+  } else {
+    el.scriptureHelp.textContent =
+      "免费支持 KJV / WEB 一键拉取；配置 API_BIBLE_KEY 或 ESV_API_KEY 可拉取正版 NIV/ESV，也可直接粘贴任意译本原文。";
   }
 }
 
@@ -1277,7 +1297,7 @@ async function fetchPreloadScripture() {
     const res = await fetch("/api/scripture/fetch", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ reference: ref, version: ver }),
+      body: JSON.stringify({ reference: ref, version: ver, direction: state.direction }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -1297,11 +1317,13 @@ async function fetchPreloadScripture() {
     }
     savePrefs();
     const sourceLabel =
-      data.source === "api_bible"
-        ? "API.Bible 官方正版"
-        : data.source === "esv_api"
-          ? "Crossway 官方正版"
-          : "免费公版库";
+      data.source === "cuv_api"
+        ? "中文和合本（免费公版）"
+        : data.source === "api_bible"
+          ? "API.Bible 官方正版"
+          : data.source === "esv_api"
+            ? "Crossway 官方正版"
+            : "免费公版库";
     const diffDesc =
       addedCount > 0 && updatedCount > 0
         ? `新增 ${addedCount} 节、去重更新 ${updatedCount} 节`
@@ -1313,7 +1335,7 @@ async function fetchPreloadScripture() {
         ? `；部分未找到：${data.failed.join("；")}`
         : "";
     const note =
-      data.requested_version && data.version !== data.requested_version
+      data.source !== "cuv_api" && data.requested_version && data.version !== data.requested_version
         ? `已拉取 ${data.reference}（${data.requested_version} 未配置官方 Key，已降级为 ${data.version}，${diffDesc}${failedSuffix}）。`
         : `已从 ${sourceLabel} 预载 ${data.reference}（${data.version}，${diffDesc}${failedSuffix}）。`;
     if (el.scriptureHelp) el.scriptureHelp.textContent = note;
@@ -1927,14 +1949,7 @@ async function init() {
     const desiredVer = prefs.bibleVersion || cfg.default_bible_version || "ESV";
     el.bibleVersionSelect.value = validVersions.has(desiredVer) ? desiredVer : "ESV";
   }
-  if (el.scriptureHelp) {
-    const activeApis = [];
-    if (cfg.has_env_api_bible_key) activeApis.push("API.Bible（正版 NIV 等已开通译本）");
-    if (cfg.has_env_esv_key) activeApis.push("Crossway 官方 ESV");
-    if (activeApis.length > 0) {
-      el.scriptureHelp.textContent = `已启用 ${activeApis.join(" + ")}，并免费支持 KJV / WEB 直拉，也可直接粘贴任意译本原文。`;
-    }
-  }
+  updateScriptureDirectionHint();
   if (el.scripturePassageInput) {
     el.scripturePassageInput.value = prefs.scripturePassage || "";
   }
