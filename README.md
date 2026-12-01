@@ -153,6 +153,18 @@ irm https://raw.githubusercontent.com/boyang0830/sermon-live-translator/main/ins
 
 *(说明：若现场只使用 USB 调音台 / 麦克风收音、不需要电脑内录 YouTube/Zoom 音频，安装脚本询问是否安装虚拟声卡时输入 `n` 即可跳过。)*
 
+#### 一键完全卸载（macOS / Windows）
+如需彻底删除软件、桌面图标、防火墙规则（并可选择一并卸载虚拟声卡）：
+
+- **macOS（终端）**：
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/boyang0830/sermon-live-translator/main/uninstall-macos.sh | bash
+  ```
+- **Windows（PowerShell）**：
+  ```powershell
+  irm https://raw.githubusercontent.com/boyang0830/sermon-live-translator/main/uninstall-windows.ps1 | iex
+  ```
+
 `start.sh` 会自动完成以下工作：
 1. 若 `.venv/` 不存在，自动创建 Python 虚拟环境并安装 `requirements.txt` 中的依赖；
 2. 若 `.env` 不存在，自动从 `.env.example` 复制一份初始配置；
