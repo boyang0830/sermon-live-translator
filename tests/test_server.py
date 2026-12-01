@@ -1150,3 +1150,16 @@ def test_qwen_cross_turn_and_punctuated_scripture_detection(monkeypatch):
         assert card_en_zh["reference"] == "罗马书 8:1-3"
         assert card_en_zh["version"] == "和合本"
         assert "不定罪了" in card_en_zh["text"]
+
+        # 3. Chapter-only mention like "Genesis chapter 1" / "创世记第一章" also triggers verses 1-3!
+        async def fake_cuv_gen(book, ch):
+            if (book, ch) == ("Genesis", 1):
+                return {1: "起初，神创造天地。", 2: "地是空虚混沌，渊面黑暗。", 3: "神说：要有光，就有了光。"}
+            return {}
+
+        monkeypatch.setattr(server.broadcast_hub.scripture_resolver, "fetch_cuv_chapter", fake_cuv_gen)
+        sb_ws.send_json({"type": "input_transcript_replace", "turn_id": 5, "text": "Genesis chapter 1", "stash": ""})
+        card_ch = wait_for_type(sb_ws, "scripture_card")
+        assert card_ch["reference"] == "创世记 1:1-3"
+        assert card_ch["version"] == "和合本"
+        assert "起初，神创造天地" in card_ch["text"]

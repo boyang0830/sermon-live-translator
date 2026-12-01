@@ -1142,7 +1142,18 @@ class BroadcastHub:
     async def _resolve_and_emit_scripture(self, ref: BibleReference) -> None:
         card = await self.scripture_resolver.resolve_for_live_card(ref)
         if not card:
+            logger.info(
+                "Scripture ref %s (%s) detected but could not resolve text",
+                ref.canonical,
+                self.direction,
+            )
             return
+        logger.info(
+            "Emitting live scripture card: %s (%s, source=%s)",
+            card.get("reference"),
+            card.get("version"),
+            card.get("source"),
+        )
         self.active_scripture = card
         payload = {"type": "scripture_card", **card}
         await self._broadcast_to_soundbooth_json(payload)
@@ -1192,16 +1203,19 @@ class BroadcastHub:
             if (e.get("target_text") or e.get("stash_text"))
         )
 
-        # Scan both source & target rolling windows for explicit verse references
-        refs = extract_bible_references(f"{recent_source}\n{recent_target}", require_verse=True)
+        # Scan both source & target rolling windows for explicit Bible references
+        # (require_verse=False allows explicit chapter mentions like "创世记第一章" / "Genesis chapter 1"
+        # while still safely ignoring bare book names like "John" or "Mark")
+        refs = extract_bible_references(f"{recent_source}\n{recent_target}", require_verse=False)
         if not refs:
             return
 
         latest_ref = refs[-1]
-        last_ts = self._last_scripture_emit.get(latest_ref.canonical, 0.0)
+        dedup_key = latest_ref.query_ref
+        last_ts = self._last_scripture_emit.get(dedup_key, 0.0)
         if now - last_ts < 12.0:
             return
-        self._last_scripture_emit[latest_ref.canonical] = now
+        self._last_scripture_emit[dedup_key] = now
 
         try:
             task = asyncio.create_task(self._resolve_and_emit_scripture(latest_ref))
