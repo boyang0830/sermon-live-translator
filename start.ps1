@@ -1,5 +1,6 @@
 $ErrorActionPreference = "Continue"
 Set-Location $PSScriptRoot
+try { $Host.UI.RawUI.WindowTitle = "Sermon Live Translator" } catch {}
 
 function Find-Uv {
     $candidates = @(
@@ -103,7 +104,7 @@ try {
     Write-Host "  Soundbooth Console (Local):  $consoleUrl" -ForegroundColor Green
     Write-Host "  Congregation Listener (LAN): http://${lanIp}:${envPort}/listen" -ForegroundColor Yellow
     Write-Host "  (Use Chrome or Edge for full audio output routing support)"
-    Write-Host "  Press Ctrl+C in this window to stop the server."
+    Write-Host "  Press Ctrl+C or close this window to stop the server."
     Write-Host "================================================================" -ForegroundColor Cyan
 
     # Auto-open Chrome or Edge on initial launch only
@@ -146,5 +147,6 @@ try {
 } catch {
     Write-Host ""
     Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    try { Read-Host "Press Enter to close" } catch {}
     exit 1
 }

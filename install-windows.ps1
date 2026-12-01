@@ -411,7 +411,10 @@ try {
         }
         $shortcutPath = Join-Path $desktop "Sermon Live Translator.lnk"
         $shortcut = $wsh.CreateShortcut($shortcutPath)
-        $shortcut.TargetPath = Join-Path $InstallDir "start.bat"
+        $psExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+        $startPs1 = Join-Path $InstallDir "start.ps1"
+        $shortcut.TargetPath = $psExe
+        $shortcut.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$startPs1`""
         $shortcut.WorkingDirectory = $InstallDir
         $shortcut.Description = "Start Sermon Live Translator (Soundbooth + Congregation Broadcast)"
         $iconPath = Join-Path $InstallDir "static\app-icon.ico"
@@ -445,7 +448,9 @@ try {
 
     if ($shouldLaunch) {
         Write-Host "Launching Sermon Live Translator..." -ForegroundColor Cyan
-        Start-Process (Join-Path $InstallDir "start.bat") -WorkingDirectory $InstallDir
+        $psExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+        $startPs1 = Join-Path $InstallDir "start.ps1"
+        Start-Process $psExe -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$startPs1`"") -WorkingDirectory $InstallDir
     }
 } catch {
     Write-Host ""
