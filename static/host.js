@@ -2,8 +2,8 @@ import { Pcm24kPlayer } from "/static/audio-player.js?v=5";
 
 const PREFS_KEY = "sermon_mobile_host_prefs_v1";
 const FALLBACK_BIBLE_VERSIONS = [
-  { id: "NIV", label: "NIV · New International Version（北美华人教会最常用）" },
-  { id: "ESV", label: "ESV · English Standard Version（严谨直译推荐）" },
+  { id: "NIV", label: "NIV · New International Version" },
+  { id: "ESV", label: "ESV · English Standard Version" },
   { id: "KJV", label: "KJV · King James Version（古典公版 / 免 Key 直拉）" },
   { id: "WEB", label: "WEB · World English Bible（现代公版 / 免 Key 直拉）" },
 ];

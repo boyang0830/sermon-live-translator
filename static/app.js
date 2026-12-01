@@ -7,8 +7,8 @@ const DEFAULT_SPLIT_PCT = 68;
 const MIN_SPLIT_PCT = 25;
 const MAX_SPLIT_PCT = 85;
 const FALLBACK_BIBLE_VERSIONS = [
-  { id: "NIV", label: "NIV · New International Version（北美华人教会最常用）" },
-  { id: "ESV", label: "ESV · English Standard Version（严谨直译推荐）" },
+  { id: "NIV", label: "NIV · New International Version" },
+  { id: "ESV", label: "ESV · English Standard Version" },
   { id: "KJV", label: "KJV · King James Version（古典公版 / 免 Key 直拉）" },
   { id: "WEB", label: "WEB · World English Bible（现代公版 / 免 Key 直拉）" },
 ];
