@@ -82,6 +82,19 @@
           <p class="field-help" id="modelDescription"></p>
         </div>
 
+        <!-- Text Output Token-Saving Toggle (Default OFF) -->
+        <div class="field compact-field">
+          <div class="checkbox-row">
+            <input type="checkbox" id="enableTextOutputCheckbox" />
+            <label for="enableTextOutputCheckbox">
+              <strong>开启文本输出（字幕 / 转写 / 自动圣经卡）</strong>
+            </label>
+          </div>
+          <p class="field-help" id="textOutputHelp">
+            默认关闭以省去全部输入/输出文本转写 Token（纯语音播报）；勾选后开启实时双语字幕、日志存档及自动圣经卡片。
+          </p>
+        </div>
+
         <div class="primary-actions">
           <button type="button" class="btn btn-primary btn-lg" id="startBtn">
             开始实时翻译
@@ -520,6 +533,6 @@
     </div>
   </div>
 
-  <script type="module" src="/static/app.js?v=12"></script>
+  <script type="module" src="/static/app.js?v=13"></script>
 </body>
 </html>

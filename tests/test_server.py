@@ -26,6 +26,7 @@ def test_health_and_config_endpoints():
         "gemini-3.5-live-translate-preview",
     ]
     assert data["defaults"]["qwen_voice_mode"] == "clone_once"
+    assert data["defaults"]["enable_text_output"] is False
     voice_ids = [v["id"] for v in data["qwen_voice_modes"]]
     assert voice_ids[0] == "clone_once"
     assert "tina" in voice_ids
@@ -49,6 +50,11 @@ def test_homepage_and_static_assets_served():
     assert 'id="paneSplitter"' in res_home.text
     assert 'id="dashscopeRegionSelect"' in res_home.text
     assert 'id="glossaryInput"' in res_home.text
+    assert 'id="enableTextOutputCheckbox"' in res_home.text
+
+    res_host = client.get("/host")
+    assert res_host.status_code == 200
+    assert 'id="enableTextOutputToggle"' in res_host.text
 
     for path in (
         "/static/styles.css",
@@ -94,6 +100,7 @@ def test_qwen_ws_url_and_session_update_and_glossary():
         direction="zh-en", phrases={"称义": "justification"}
     )
     assert upd_default["type"] == "session.update"
+    assert upd_default["session"]["output_modalities"] == ["text", "audio"]
     assert upd_default["session"]["voice"] == "default"
     assert upd_default["session"]["enable_voice_clone"] is True
     assert upd_default["session"]["voice_clone_options"] == {"frequency": "once"}
@@ -150,6 +157,18 @@ def test_build_system_instruction_and_live_config_bidirectional():
         direction="zh-en",
     )
     assert cfg_zh_en.translation_config.target_language_code == "en"
+    # Default enable_text_output=False must omit both transcription configs to save text tokens
+    assert cfg_zh_en.input_audio_transcription is None
+    assert cfg_zh_en.output_audio_transcription is None
+
+    cfg_with_text = server.build_live_config(
+        model_id="gemini-3.5-live-translate-preview",
+        system_instruction=si_zh_en,
+        direction="zh-en",
+        enable_text_output=True,
+    )
+    assert cfg_with_text.input_audio_transcription is not None
+    assert cfg_with_text.output_audio_transcription is not None
 
     si_en_zh = server.build_system_instruction(
         "gemini-3.5-live-translate-preview",
@@ -161,6 +180,25 @@ def test_build_system_instruction_and_live_config_bidirectional():
         direction="en-zh",
     )
     assert cfg_en_zh.translation_config.target_language_code == "zh-Hans"
+    assert cfg_en_zh.input_audio_transcription is None
+    assert cfg_en_zh.output_audio_transcription is None
+
+    # LiveTranslationBridge skips creating empty transcript files when enable_text_output=False
+    bridge_audio_only = server.LiveTranslationBridge(
+        hub=server.BroadcastHub(),
+        api_key="test-key",
+        model_id="gemini-3.5-live-translate-preview",
+        direction="zh-en",
+        system_instruction=si_zh_en,
+        echo_target_language=False,
+        compression_trigger_tokens=4500,
+        compression_target_tokens=2500,
+        save_transcript=True,
+        enable_text_output=False,
+    )
+    assert bridge_audio_only.enable_text_output is False
+    assert bridge_audio_only.transcript_logger.enabled is False
+    assert bridge_audio_only.transcript_logger.path is None
 
 
 def test_session_metrics_cost_estimation_qwen_and_gemini():
