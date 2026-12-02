@@ -3784,6 +3784,33 @@ Date: {date_str}
     )
 
 
+GEMINI_TEXT_MODELS: tuple[str, ...] = (
+    "gemini-3.5-flash-lite",
+    "gemini-flash-latest",
+    "gemini-3.5-flash",
+)
+
+
+async def _call_gemini_text(api_key: str, prompt: str, *, temperature: float = 0.2) -> tuple[str, str]:
+    """Call current Gemini text models with automatic fallback across available model aliases."""
+    client = genai.Client(api_key=api_key)
+    last_err: Exception | None = None
+    for model_name in GEMINI_TEXT_MODELS:
+        try:
+            resp = await client.aio.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config=types.GenerateContentConfig(temperature=temperature),
+            )
+            text = (getattr(resp, "text", None) or "").strip()
+            if text:
+                return text, model_name
+        except Exception as exc:
+            last_err = exc
+            logger.warning("Gemini text model %s failed: %s", model_name, exc)
+    raise RuntimeError(str(last_err) if last_err else "Gemini 返回空内容")
+
+
 async def generate_meeting_summary(
     transcript: str,
     *,
@@ -3795,7 +3822,7 @@ async def generate_meeting_summary(
     dashscope_api_key: str = "",
     dashscope_region: str = "cn-beijing",
 ) -> dict[str, str]:
-    """Generate structured meeting minutes using Gemini 2.5 Flash or DashScope Qwen-Plus."""
+    """Generate structured meeting minutes using current Gemini Flash or DashScope Qwen-Plus."""
     prompt = build_meeting_summary_prompt(
         transcript,
         language=language,
@@ -3816,19 +3843,11 @@ async def generate_meeting_summary(
 
     errors: list[str] = []
 
-    # 1. Try Google Gemini (gemini-2.5-flash) first when configured
+    # 1. Try current Google Gemini Flash models first when configured
     if g_key:
         try:
-            client = genai.Client(api_key=g_key)
-            resp = await client.aio.models.generate_content(
-                model="gemini-2.5-flash",
-                contents=prompt,
-                config=types.GenerateContentConfig(temperature=0.2),
-            )
-            text = (getattr(resp, "text", None) or "").strip()
-            if text:
-                return {"summary": text, "provider": "gemini", "model": "gemini-2.5-flash"}
-            errors.append("Gemini 返回空内容")
+            text, used_model = await _call_gemini_text(g_key, prompt, temperature=0.2)
+            return {"summary": text, "provider": "gemini", "model": used_model}
         except Exception as exc:
             logger.warning("Gemini meeting summary failed: %s", exc)
             errors.append(f"Gemini: {exc}")
@@ -3959,16 +3978,8 @@ async def translate_meeting_minutes(
     errors: list[str] = []
     if g_key:
         try:
-            client = genai.Client(api_key=g_key)
-            resp = await client.aio.models.generate_content(
-                model="gemini-2.5-flash",
-                contents=prompt,
-                config=types.GenerateContentConfig(temperature=0.15),
-            )
-            out = (getattr(resp, "text", None) or "").strip()
-            if out:
-                return {"translation": out, "provider": "gemini", "model": "gemini-2.5-flash"}
-            errors.append("Gemini 返回空内容")
+            out, used_model = await _call_gemini_text(g_key, prompt, temperature=0.15)
+            return {"translation": out, "provider": "gemini", "model": used_model}
         except Exception as exc:
             logger.warning("Gemini meeting translation failed: %s", exc)
             errors.append(f"Gemini: {exc}")
