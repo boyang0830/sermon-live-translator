@@ -716,7 +716,7 @@ async function handleGenerateMinutes() {
     succeeded = true;
     prog.succeed("✅ 纪要整理完成！");
     if (el.minutesStatusHint) {
-      el.minutesStatusHint.textContent = `✅ 纪要整理完成（${data.model || "AI"}），点文本框可直接修改，再点「💬 复制发微信」或翻译成英文版。`;
+      el.minutesStatusHint.textContent = `✅ 纪要整理完成（${data.model || "AI"}），点文本框可直接修改，再点下方按钮复制中文版、翻译英文或分享中英合集。`;
     }
     flashButtonDone(btn, "✅ 整理完成", 1600, origGenLabel);
     showToast("✅ 会议总结与待办整理完成！");
@@ -805,12 +805,12 @@ async function handleTranslateMinutesToEnglish() {
 async function copyEnMinutes() {
   const text = (el.minutesEnEditor?.value || "").trim();
   if (!text) {
-    showToast("英文版为空，请先点击翻译成英文版", true, 2200);
+    showToast("英文版为空，请先点上方「🌐 将上方总结翻译成英文版」", true, 2400);
     return;
   }
-  const ok = await copyTextReliable(text, el.minutesEnEditor);
+  const ok = await copyTextReliable(text);
   if (ok) {
-    flashButtonDone(el.copyEnMinutesBtn, "✅ 已复制英文版");
+    flashButtonDone(el.copyEnMinutesBtn, "✅ 已复制英文版", 1400, "🇺🇸 复制英文版");
     showToast("✅ 英文版纪要已复制，可粘贴发给美国同工", false, 2200);
   } else {
     showToast("请长按英文框全选复制", true, 2400);
@@ -818,15 +818,21 @@ async function copyEnMinutes() {
 }
 
 async function copyBilingualMinutes() {
-  const combined = getCombinedExportMinutes();
-  if (!combined) {
-    showToast("当前纪要为空", true, 2200);
+  const main = (el.minutesEditor?.value || "").trim();
+  const en = (el.minutesEnEditor?.value || "").trim();
+  if (!main && !en) {
+    showToast("当前纪要为空，请先点「✨ 生成中文总结」", true, 2200);
     return;
   }
+  if (main && !en && el.minutesLangSelect?.value !== "bilingual") {
+    showToast("请先点上方「🌐 将上方总结翻译成英文版」再复制中英合集", true, 2500);
+    return;
+  }
+  const combined = getCombinedExportMinutes();
   const ok = await copyTextReliable(combined);
   if (ok) {
-    flashButtonDone(el.copyBilingualMinutesBtn, "✅ 已复制中英合集");
-    showToast("✅ 已复制中英双语合集，可直接粘贴到微信群", false, 2200);
+    flashButtonDone(el.copyBilingualMinutesBtn, "✅ 已复制合集", 1400, "🇨🇳🇺🇸 复制中英合集");
+    showToast("✅ 已复制中英合集，可直接粘贴到微信群", false, 2200);
   } else {
     showToast("复制受限，请手动选择复制", true, 2400);
   }
@@ -868,11 +874,14 @@ async function copyTextReliable(text) {
 }
 
 async function shareMinutes() {
+  const main = (el.minutesEditor?.value || "").trim();
+  const en = (el.minutesEnEditor?.value || "").trim();
   const text = getCombinedExportMinutes();
   if (!text) {
-    showToast("请先点击「✨ 生成中文总结」再分享文档", true, 2200);
+    showToast("请先点「✨ 生成中文总结」再分享中英合集", true, 2200);
     return;
   }
+  const hasBilingual = Boolean((main && en) || el.minutesLangSelect?.value === "bilingual");
   const safeName = buildSafeMinutesFilename();
   const title = (el.meetingTitleInput?.value || "").trim() || defaultMeetingTitle();
 
@@ -883,8 +892,14 @@ async function shareMinutes() {
       const txtFile = new File([text + "\n"], `${safeName}.txt`, { type: "text/plain" });
       if (typeof navigator.canShare === "function" && navigator.canShare({ files: [txtFile] })) {
         await navigator.share({ title, files: [txtFile] });
-        flashButtonDone(el.shareMinutesBtn, "✅ 已分享");
-        showToast("✅ 已调起系统文档分享（支持微信 / 邮件 / 备忘录）");
+        flashButtonDone(el.shareMinutesBtn, "✅ 已分享", 1400, "🌐 分享中英合集");
+        showToast(
+          hasBilingual
+            ? "✅ 已调起分享（中英合集文档，支持微信 / 邮件）"
+            : "✅ 已调起分享（当前为中文版；如需中英合集请先点翻译成英文版）",
+          false,
+          2600
+        );
         return;
       }
     }
@@ -894,20 +909,26 @@ async function shareMinutes() {
 
   // Fallback: copy to clipboard so user can paste directly into WeChat
   await copyTextReliable(text);
-  flashButtonDone(el.shareMinutesBtn, "✅ 已复制");
-  showToast("当前浏览器不支持文档分享，已复制到剪贴板，去微信粘贴即可");
+  flashButtonDone(el.shareMinutesBtn, "✅ 已复制合集", 1400, "🌐 分享中英合集");
+  showToast(
+    hasBilingual
+      ? "当前浏览器不支持文档分享，已复制中英合集，切到微信粘贴即可"
+      : "当前浏览器不支持文档分享，已复制当前纪要，切到微信粘贴即可",
+    false,
+    2600
+  );
 }
 
 async function copyMinutes() {
   const text = (el.minutesEditor?.value || "").trim();
   if (!text) {
-    showToast("当前纪要为空，请先点「✨ 生成中文总结」", true, 2200);
+    showToast("中文版为空，请先点「✨ 生成中文总结」", true, 2200);
     return;
   }
   const ok = await copyTextReliable(text);
   if (ok) {
-    flashButtonDone(el.copyMinutesBtn, "✅ 已复制");
-    showToast("✅ 已复制！切到微信长按粘贴即可发送", false, 2200);
+    flashButtonDone(el.copyMinutesBtn, "✅ 已复制中文版", 1400, "🇨🇳 复制中文版");
+    showToast("✅ 中文版纪要已复制，切到微信粘贴即可", false, 2200);
   } else {
     showToast("自动复制受限，请长按纪要框全选复制", true, 2500);
   }

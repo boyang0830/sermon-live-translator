@@ -250,7 +250,7 @@
           id="minutesEditor"
           class="minutes-editor"
           rows="10"
-          placeholder="点击上方「✨ 生成中文总结」后，会议核心总结、决议事项与待办清单会出现在这里，可直接修改文字后复制发微信，或点击下方一键翻译成英文版。"
+          placeholder="点击上方「✨ 生成中文总结」后，执事会会议纪要与待办事项会出现在这里，可直接修改文字，再点击下方按钮复制中文版、英文版或分享中英合集。"
         ></textarea>
 
         <div class="minutes-translate-bar">
@@ -280,22 +280,20 @@
             rows="9"
             placeholder="English version of the meeting minutes..."
           ></textarea>
-          <div class="minutes-actions">
-            <button type="button" class="btn-sm btn-primary" id="copyEnMinutesBtn">
-              💬 复制英文版
-            </button>
-            <button type="button" class="btn-sm btn-ghost" id="copyBilingualMinutesBtn">
-              📋 复制中英合集
-            </button>
-          </div>
         </div>
 
         <div class="minutes-actions">
           <button type="button" class="btn-sm btn-primary" id="copyMinutesBtn">
-            💬 复制发微信
+            🇨🇳 复制中文版
+          </button>
+          <button type="button" class="btn-sm btn-ghost" id="copyEnMinutesBtn">
+            🇺🇸 复制英文版
+          </button>
+          <button type="button" class="btn-sm btn-ghost" id="copyBilingualMinutesBtn">
+            🇨🇳🇺🇸 复制中英合集
           </button>
           <button type="button" class="btn-sm btn-ghost" id="shareMinutesBtn">
-            📤 分享文档
+            🌐 分享中英合集
           </button>
         </div>
       </section>
@@ -375,6 +373,6 @@
   <!-- Floating Bottom Toast Feedback (always visible even when scrolled down) -->
   <div class="host-toast" id="hostToast" role="status" aria-live="polite"></div>
 
-  <script type="module" src="/static/host.js?v=19"></script>
+  <script type="module" src="/static/host.js?v=20"></script>
 </body>
 </html>

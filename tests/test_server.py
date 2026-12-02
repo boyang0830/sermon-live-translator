@@ -1298,9 +1298,10 @@ def test_mobile_host_scene_mode_sermon_vs_meeting():
 def test_deacon_meeting_minutes_prompt_and_summarize_endpoint(monkeypatch):
     client = TestClient(server.app)
 
-    # 1. /host HTML renders the Meeting Minutes & Action Items card and action buttons
+    # 1. /host HTML renders the Meeting Minutes card and 4 bottom action buttons in exact order
     res_host = client.get("/host")
     assert res_host.status_code == 200
+    html = res_host.text
     for elem_id in (
         'id="minutesCard"',
         'id="generateMinutesBtn"',
@@ -1308,14 +1309,26 @@ def test_deacon_meeting_minutes_prompt_and_summarize_endpoint(monkeypatch):
         'id="translateMinutesBtn"',
         'id="minutesEnEditor"',
         'id="rawTranscriptEditor"',
-        'id="shareMinutesBtn"',
         'id="copyMinutesBtn"',
+        'id="copyEnMinutesBtn"',
+        'id="copyBilingualMinutesBtn"',
+        'id="shareMinutesBtn"',
     ):
-        assert elem_id in res_host.text
-    assert 'id="downloadMinutesBtn"' not in res_host.text
-    assert 'id="copyRawTranscriptBtn"' not in res_host.text
+        assert elem_id in html
+    assert 'id="downloadMinutesBtn"' not in html
+    assert 'id="copyRawTranscriptBtn"' not in html
+    # Exact bottom button order: 复制中文版 -> 复制英文版 -> 复制中英合集 -> 分享中英合集
+    pos_zh = html.index('id="copyMinutesBtn"')
+    pos_en = html.index('id="copyEnMinutesBtn"')
+    pos_bi = html.index('id="copyBilingualMinutesBtn"')
+    pos_sh = html.index('id="shareMinutesBtn"')
+    assert pos_zh < pos_en < pos_bi < pos_sh
+    assert "🇨🇳 复制中文版" in html
+    assert "🇺🇸 复制英文版" in html
+    assert "🇨🇳🇺🇸 复制中英合集" in html
+    assert "🌐 分享中英合集" in html
 
-    # 2. Prompt builder formats bilingual / zh / en templates accurately
+    # 2. Prompt builder formats bilingual / zh / en Deacon Meeting Minutes templates accurately
     p_bi = server.build_meeting_summary_prompt(
         "[19:05] 张执事：下周六维修教会停车场灯具，预算500美元。",
         language="bilingual",
@@ -1323,15 +1336,18 @@ def test_deacon_meeting_minutes_prompt_and_summarize_endpoint(monkeypatch):
         meeting_date="2026-12-02",
     )
     assert "中英双语对照" in p_bi
+    assert "In-person Attendee" in p_bi
     assert "Action Items" in p_bi
     assert "预算500美元" in p_bi
 
     p_zh = server.build_meeting_summary_prompt("讨论主日学教室安排", language="zh")
     assert "简体中文" in p_zh
+    assert "现场出席" in p_zh
     assert "待办事项" in p_zh
 
     p_en = server.build_meeting_summary_prompt("Discuss parking lot lights", language="en")
-    assert "Executive Summary" in p_en
+    assert "Deacon Meeting Minutes" in p_en
+    assert "In-person Attendee" in p_en
     assert "Action Items" in p_en
 
     # 3. /api/meeting/summarize rejects unauthorized external calls (403) and tiny transcripts (400)

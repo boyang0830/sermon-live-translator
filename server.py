@@ -3699,84 +3699,85 @@ def build_meeting_summary_prompt(
         lang = "bilingual"
 
     date_str = (meeting_date or "").strip() or datetime.date.today().isoformat()
-    title_str = (meeting_title or "").strip() or f"{date_str} 教会执事会会议纪要"
+    title_str = (meeting_title or "").strip() or "执事会会议纪要"
     ctx_str = (context or "").strip()
 
     if lang == "zh":
         lang_instruction = (
-            "请全程使用简洁清晰的【简体中文】输出，适合直接复制到微信群、邮件或备忘录中编辑转发。"
+            "请全程使用简洁、自然、端庄的【简体中文】输出，参考教会执事会纪要风格，"
+            "纯文本排版（不要使用 #、##、** 等 Markdown 符号或代码块围栏），方便直接复制到微信群、Word 或邮件发送。"
         )
-        template_block = f"""请严格按照以下结构输出（使用清晰纯文本/轻 Markdown，不要输出多余寒暄或代码块围栏）：
+        template_block = f"""请参考以下教会执事会纪要风格输出（可根据实际讨论灵活调整，不要死板凑条，也不要输出多余寒暄或 Markdown 符号）：
 
-# {title_str}
-日期：{date_str}
+{title_str}
+{date_str}
 
-## 一、会议核心总结
-（按讨论议题分条整理，如财务预算、各部事工、敬拜/主日安排、场地维护、牧养/关怀、宣教外展等，只总结记录中真实提到的议题）
+现场出席：（从记录或背景中提取，未提及留空即可）
+线上出席：（未提及留空即可）
+请假/缺席：（未提及留空即可）
+记录人：（未提及留空即可）
 
-## 二、重要决议事项
-- （列出会议达成一致的决定；若无明确决议则写「本次会议未记录正式决议」）
+1. （按讨论议题顺序编号整理：使用「XX牧师」「XX弟兄」「XX姊妹」等教会自然称呼，简洁记录分享内容、具体金额、日期安排与执事会共识/决议；若某一议题含多项内容，可用 1) 2) 及 • 分层列出）
+2. ...
 
-## 三、待办事项（Action Items）
-- [ ] 事项内容 ｜ 负责人：XXX（未提及填「待定」）｜ 截止时间：XXX（未提及填「待定」）
-
-## 四、代祷与下次会议跟进
-- （列出提到的代祷事项、需继续讨论或下次执事会跟进的问题）"""
+待办事项：
+- 【负责人（未提及填待定）】具体待办事项（时间节点，未提及可省略）"""
     elif lang == "en":
         lang_instruction = (
-            "Write the entire meeting minutes in clear, concise American English, "
-            "ready to edit and forward via email, WhatsApp, or church notes."
+            "Write the entire meeting minutes in clear, concise, natural church American English "
+            "(plain text only—no Markdown #, ##, ** symbols, or code fences), ready to paste into email, Word, or WeChat."
         )
-        template_block = f"""Output strictly using this clean structure (no code fences or extra chatter):
+        en_title = title_str if any("a" <= c.lower() <= "z" for c in title_str) else "Deacon Meeting Minutes"
+        template_block = f"""Follow this clean church Deacon Meeting Minutes style (adapt flexibly to what was actually discussed; no Markdown symbols or extra chatter):
 
-# {title_str}
-Date: {date_str}
+{en_title}
+{date_str}
 
-## 1. Executive Summary
-(Group key discussion topics concisely—e.g. finances, ministries, Sunday worship, facilities, pastoral care, outreach—based strictly on what was discussed.)
+In-person Attendee: (fill in if mentioned in transcript/context; otherwise leave blank)
+Zoom Attendee: (leave blank if not mentioned)
+Absentee: (leave blank if not mentioned)
+Recorder: (leave blank if not mentioned)
 
-## 2. Key Decisions
-- (List concrete decisions agreed upon; if none, write "No formal decisions recorded.")
+1. (Numbered discussion topics in natural church style using titles like Pastor / Brother / Sister when mentioned; preserve exact amounts, dates, schedules, and agreed decisions. Use sub-items 1), 2) and • when a topic has multiple points.)
+2. ...
 
-## 3. Action Items
-- [ ] Task description | Owner: TBD if unspecified | Due: TBD if unspecified
-
-## 4. Prayer & Follow-up for Next Meeting
-- (List prayer requests, open questions, or items deferred to the next deacon board meeting.)"""
+Action Items:
+- [Owner / TBD] Specific follow-up task (due date if mentioned)"""
     else:
         lang_instruction = (
-            "请使用【中英双语对照】输出（每条要点或每个小节同时给出简体中文与自然地道的英文），"
-            "方便中国执事与美国同工在微信群/邮件中共同阅读、修改和跟进。"
+            "请使用【中英双语对照】输出（纯文本排版，不要使用 #、##、** 等 Markdown 符号或代码块围栏），"
+            "方便中文执事与英文同工在微信群、邮件或文档中共同阅读、修改和跟进。"
         )
-        template_block = f"""请严格按照以下双语结构输出（不要输出代码块围栏或多余开场白）：
+        template_block = f"""请参考以下教会执事会中英双语纪要风格输出（按实际讨论灵活整理，不要输出代码块围栏或多余寒暄）：
 
-# {title_str} / Church Deacon Board Meeting Minutes
-日期 Date：{date_str}
+{title_str} / Deacon Meeting Minutes
+{date_str}
 
-## 一、会议核心总结 / Executive Summary
-（按讨论议题分条归纳，每条先写简洁中文，紧接对应英文翻译）
+现场出席 / In-person Attendee:
+线上出席 / Zoom Attendee:
+请假缺席 / Absentee:
+记录人 / Recorder:
 
-## 二、重要决议 / Key Decisions
-- 中文决议内容 / English decision summary（若无明确决议则注明）
+1. 中文议题要点（简洁记录分享内容、称呼、金额、日期与决议）
+   English summary of the same agenda item (preserving names/titles, amounts, dates, and decisions; use 1) 2) and • for sub-items if needed).
+2. ...
 
-## 三、待办事项 / Action Items
-- [ ] 中文事项 / English task ｜ 负责人 Owner：XXX（未提及填 待定/TBD）｜ 截止 Due：XXX（未提及填 待定/TBD）
-
-## 四、代祷与下次跟进 / Prayer & Next Steps
-- 中文内容 / English summary"""
+待办事项 / Action Items:
+- 【负责人 / Owner】中文待办事项 / English action item（时间节点 / Due if mentioned）"""
 
     ctx_section = f"\n会议背景/参与者/术语参考：\n{ctx_str}\n" if ctx_str else ""
     trimmed_transcript = (transcript or "").strip()[-60000:]
 
     return (
-        "你是一位专业、严谨的教会执事会会议记录助手（Church Deacon Board Meeting Secretary）。\n"
-        "以下是今天实时同传过程中记录的会议文字记录（可能包含口语重复、少量语音识别错别字或中英双语片段）。\n"
-        "请仔细阅读并提炼出结构清晰、准确实用的会议总结与待办事项清单。\n\n"
+        "你是一位专业、严谨的教会执事会会议记录同工（Church Deacon Board Secretary）。\n"
+        "以下是实时同传过程中记录的会议文字记录（可能包含口语重复、少量语音识别错别字或中英双语片段）。\n"
+        "请仔细阅读并提炼出简洁清晰、实用易读的教会执事会会议纪要与待办事项。\n\n"
         "重要原则：\n"
-        "1. 严格忠实于会议记录，绝不编造未提及的数字、金额、人名、日期或决议。\n"
-        "2. 自动合并零碎重复的口语发言，按议题归类整理。\n"
-        "3. 尽量准确捕捉每一项具体待办（Action Item）及其负责人、时间节点；未明确提到的标注「待定 / TBD」。\n"
-        f"4. {lang_instruction}\n"
+        "1. 严格忠实于会议记录，绝不编造未提及的人名、出席名单、数字、金额、日期或决议。\n"
+        "2. 自动合并零碎重复的口语发言，按议题自然归类编号（1. 2. 3. ...），同一大议题下的多个要点可用 1) 2) 和 • 层次展开。\n"
+        "3. 保留真实称呼（如 XX牧师 / XX弟兄 / XX姊妹 / Pastor / Brother / Sister）及关键细节，并在文末简明汇总待办事项与负责人。\n"
+        "4. 使用干净的纯文本排版，不要输出 `#`、`##`、`**` 等 Markdown 标记符号。\n"
+        f"5. {lang_instruction}\n"
         f"{ctx_section}\n"
         f"{template_block}\n\n"
         "=== 会议原始记录 ===\n"
@@ -3954,14 +3955,17 @@ async def translate_meeting_minutes(
     if tgt == "zh":
         prompt = (
             "请将以下教会执事会会议纪要准确、自然地翻译为【简体中文】。\n"
-            "严格保留原有的标题结构、列表、待办复选框（- [ ]）、人名、金额、日期与全部决议细节，不要遗漏或编造，不要输出多余说明或代码块围栏：\n\n"
+            "严格保留原有的纯文本排版结构（标题、日期、现场出席/线上出席/请假缺席/记录人、编号 1. 2. 及子项 1) 2) / •、待办事项）、"
+            "教会称呼（牧师/弟兄/姊妹）、人名、金额、日期与全部决议细节，不要遗漏或编造，不要输出 Markdown 符号（# / **）、多余说明或代码块围栏：\n\n"
             f"{text.strip()[:30000]}"
         )
     else:
         prompt = (
-            "Translate the following church deacon board meeting minutes faithfully into clear, natural American English.\n"
-            "Strictly preserve all headings, bullet points, action-item checkboxes (- [ ]), names, amounts, dates, and decisions. "
-            "Do not omit or invent any details, and do not add commentary or code fences:\n\n"
+            "Translate the following church deacon board meeting minutes faithfully into clear, concise, natural church American English.\n"
+            "Use clean plain-text Deacon Meeting Minutes conventions (e.g., 'Deacon Meeting Minutes', 'In-person Attendee:', "
+            "'Zoom Attendee:', 'Absentee:', 'Recorder:', 'Action Items:', and natural church titles like Pastor / Brother / Sister).\n"
+            "Strictly preserve all numbering (1., 2., 1), 2), •), names, amounts, dates, and decisions. "
+            "Do not omit or invent any details, and do not add Markdown symbols (#, **), commentary, or code fences:\n\n"
             f"{text.strip()[:30000]}"
         )
 
