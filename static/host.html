@@ -11,7 +11,7 @@
   <link rel="manifest" href="/static/host-manifest.json" />
   <link rel="apple-touch-icon" href="/static/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
-  <link rel="stylesheet" href="/static/host.css?v=8" />
+  <link rel="stylesheet" href="/static/host.css?v=9" />
 </head>
 <body>
   <div class="host-shell">
@@ -232,6 +232,16 @@
           </button>
         </div>
 
+        <div class="task-progress hidden" id="generateProgressWrap" aria-live="polite">
+          <div class="task-progress-head">
+            <span id="generateProgressLabel">正在整理会议总结与待办...</span>
+            <span class="mono" id="generateProgressPct">0%</span>
+          </div>
+          <div class="task-progress-track">
+            <div class="task-progress-fill" id="generateProgressFill"></div>
+          </div>
+        </div>
+
         <p class="help-text minutes-status" id="minutesStatusHint">
           默认生成中文会议总结与待办，修改满意后可一键翻译为英文版发给美国同工。
         </p>
@@ -247,6 +257,16 @@
           <button type="button" class="btn-sm btn-ghost minutes-translate-btn" id="translateMinutesBtn">
             🌐 将上方总结翻译成英文版（发给美国同工）
           </button>
+        </div>
+
+        <div class="task-progress hidden" id="translateProgressWrap" aria-live="polite">
+          <div class="task-progress-head">
+            <span id="translateProgressLabel">正在翻译成英文...</span>
+            <span class="mono" id="translateProgressPct">0%</span>
+          </div>
+          <div class="task-progress-track">
+            <div class="task-progress-fill" id="translateProgressFill"></div>
+          </div>
         </div>
 
         <div class="minutes-en-section hidden" id="minutesEnSection">
@@ -361,6 +381,6 @@
   <!-- Floating Bottom Toast Feedback (always visible even when scrolled down) -->
   <div class="host-toast" id="hostToast" role="status" aria-live="polite"></div>
 
-  <script type="module" src="/static/host.js?v=16"></script>
+  <script type="module" src="/static/host.js?v=17"></script>
 </body>
 </html>

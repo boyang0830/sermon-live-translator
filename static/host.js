@@ -65,9 +65,17 @@ const el = {
   meetingTitleInput: document.getElementById("meetingTitleInput"),
   minutesLangSelect: document.getElementById("minutesLangSelect"),
   generateMinutesBtn: document.getElementById("generateMinutesBtn"),
+  generateProgressWrap: document.getElementById("generateProgressWrap"),
+  generateProgressLabel: document.getElementById("generateProgressLabel"),
+  generateProgressPct: document.getElementById("generateProgressPct"),
+  generateProgressFill: document.getElementById("generateProgressFill"),
   minutesStatusHint: document.getElementById("minutesStatusHint"),
   minutesEditor: document.getElementById("minutesEditor"),
   translateMinutesBtn: document.getElementById("translateMinutesBtn"),
+  translateProgressWrap: document.getElementById("translateProgressWrap"),
+  translateProgressLabel: document.getElementById("translateProgressLabel"),
+  translateProgressPct: document.getElementById("translateProgressPct"),
+  translateProgressFill: document.getElementById("translateProgressFill"),
   minutesEnSection: document.getElementById("minutesEnSection"),
   minutesEnEditor: document.getElementById("minutesEnEditor"),
   hideMinutesEnBtn: document.getElementById("hideMinutesEnBtn"),
@@ -601,6 +609,52 @@ function buildFormattedRawTranscript() {
   return lines.join("\n");
 }
 
+function startTaskProgress(wrap, fill, pctEl, labelEl, activeLabel) {
+  let pct = 10;
+  let stopped = false;
+  if (wrap) {
+    wrap.classList.remove("hidden", "done");
+  }
+  if (labelEl) labelEl.textContent = activeLabel;
+  if (fill) fill.style.width = `${pct}%`;
+  if (pctEl) pctEl.textContent = `${pct}%`;
+
+  const timer = setInterval(() => {
+    if (stopped) return;
+    // Ease asymptotically toward 92% so user always sees smooth forward motion
+    const remaining = 92 - pct;
+    pct = Math.min(92, pct + Math.max(1.2, remaining * 0.16));
+    const rounded = Math.round(pct);
+    if (fill) fill.style.width = `${rounded}%`;
+    if (pctEl) pctEl.textContent = `${rounded}%`;
+  }, 260);
+
+  return {
+    succeed(doneLabel) {
+      stopped = true;
+      clearInterval(timer);
+      if (wrap) wrap.classList.add("done");
+      if (labelEl) labelEl.textContent = doneLabel;
+      if (fill) fill.style.width = "100%";
+      if (pctEl) pctEl.textContent = "100%";
+      setTimeout(() => {
+        if (wrap) {
+          wrap.classList.add("hidden");
+          wrap.classList.remove("done");
+        }
+      }, 1500);
+    },
+    fail() {
+      stopped = true;
+      clearInterval(timer);
+      if (wrap) {
+        wrap.classList.add("hidden");
+        wrap.classList.remove("done");
+      }
+    },
+  };
+}
+
 async function handleGenerateMinutes() {
   const rawTranscript = getActiveRawTranscript();
   if (rawTranscript.length < 10) {
@@ -621,7 +675,15 @@ async function handleGenerateMinutes() {
       : `正在根据已记录的 ${state.meetingTurnOrder.length} 句发言提炼会议总结与待办事项...`;
   }
   showAlert("");
+  const prog = startTaskProgress(
+    el.generateProgressWrap,
+    el.generateProgressFill,
+    el.generateProgressPct,
+    el.generateProgressLabel,
+    "正在整理会议总结与待办..."
+  );
 
+  let succeeded = false;
   try {
     const res = await fetch("/api/meeting/summarize", {
       method: "POST",
@@ -636,7 +698,9 @@ async function handleGenerateMinutes() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
+      prog.fail();
       showAlert(data.error || `生成失败（HTTP ${res.status}）`);
+      showToast(data.error || "生成总结失败", true, 2600);
       if (el.minutesStatusHint) {
         el.minutesStatusHint.textContent = `生成失败：${data.error || "请稍后重试"}`;
       }
@@ -648,18 +712,22 @@ async function handleGenerateMinutes() {
       el.minutesEditor.scrollTop = 0;
     }
     saveMeetingDraftNow();
+    succeeded = true;
+    prog.succeed("✅ 纪要整理完成！");
     if (el.minutesStatusHint) {
-      el.minutesStatusHint.textContent = `✅ 已生成会议总结与待办（${data.model || "AI"}），点文本框可直接修改，再点「💬 复制发微信」或「📤 分享文档」。`;
+      el.minutesStatusHint.textContent = `✅ 纪要整理完成（${data.model || "AI"}），点文本框可直接修改，再点「💬 复制发微信」或翻译成英文版。`;
     }
-    flashButtonDone(el.generateMinutesBtn, "✅ 已生成！", 1600, origGenLabel);
-    showToast("✅ 会议总结与待办已生成");
+    flashButtonDone(btn, "✅ 整理完成", 1600, origGenLabel);
+    showToast("✅ 会议总结与待办整理完成！");
   } catch (err) {
+    prog.fail();
     showAlert(`请求生成会议总结失败：${err.message}`);
-    showToast(`生成失败：${err.message}`, true);
+    showToast(`生成失败：${err.message}`, true, 2600);
   } finally {
     if (btn) {
       btn.disabled = false;
-      if (!btn.classList.contains("btn-done")) {
+      if (!succeeded) {
+        btn.classList.remove("btn-done");
         btn.textContent = origGenLabel;
       }
     }
@@ -689,6 +757,15 @@ async function handleTranslateMinutesToEnglish() {
     btn.disabled = true;
     btn.textContent = "⏳ 正在翻译成英文...";
   }
+  const prog = startTaskProgress(
+    el.translateProgressWrap,
+    el.translateProgressFill,
+    el.translateProgressPct,
+    el.translateProgressLabel,
+    "正在将会议总结翻译为英文..."
+  );
+
+  let succeeded = false;
   try {
     const res = await fetch("/api/meeting/translate", {
       method: "POST",
@@ -697,6 +774,7 @@ async function handleTranslateMinutesToEnglish() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
+      prog.fail();
       showToast(data.error || `翻译失败（HTTP ${res.status}）`, true, 2400);
       return;
     }
@@ -705,14 +783,18 @@ async function handleTranslateMinutesToEnglish() {
     }
     el.minutesEnSection?.classList.remove("hidden");
     saveMeetingDraftNow();
-    flashButtonDone(btn, "✅ 已生成英文版", 1600, origTrLabel);
-    showToast("✅ 英文版会议纪要已生成", false, 2000);
+    succeeded = true;
+    prog.succeed("✅ 英文版翻译完成！");
+    flashButtonDone(btn, "✅ 翻译完成", 1600, origTrLabel);
+    showToast("✅ 英文版会议纪要已完成", false, 2000);
   } catch (err) {
+    prog.fail();
     showToast(`翻译请求失败：${err.message}`, true, 2400);
   } finally {
     if (btn) {
       btn.disabled = false;
-      if (!btn.classList.contains("btn-done")) {
+      if (!succeeded) {
+        btn.classList.remove("btn-done");
         btn.textContent = origTrLabel;
       }
     }
