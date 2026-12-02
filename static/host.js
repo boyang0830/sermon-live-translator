@@ -1,6 +1,7 @@
 import { Pcm24kPlayer } from "/static/audio-player.js?v=5";
 
-const PREFS_KEY = "sermon_mobile_host_prefs_v1";
+const PREFS_KEY = "sermon_mobile_host_prefs_v2";
+const PREV_PREFS_KEY = "sermon_mobile_host_prefs_v1";
 const FALLBACK_BIBLE_VERSIONS = [
   { id: "NIV", label: "NIV · New International Version" },
   { id: "ESV", label: "ESV · English Standard Version" },
@@ -108,7 +109,16 @@ const player = new Pcm24kPlayer({
 
 function loadPrefs() {
   try {
-    return JSON.parse(localStorage.getItem(PREFS_KEY) || "{}");
+    const raw = localStorage.getItem(PREFS_KEY);
+    if (raw) return JSON.parse(raw);
+    const prevRaw = localStorage.getItem(PREV_PREFS_KEY);
+    if (prevRaw) {
+      const prev = JSON.parse(prevRaw);
+      // Migrate preferences while letting the new Qwen3.8 default model take effect
+      delete prev.model;
+      return prev;
+    }
+    return {};
   } catch {
     return {};
   }
@@ -682,16 +692,25 @@ async function loadAuthorizedWorkspace() {
   for (const m of cfg.models || []) {
     const opt = document.createElement("option");
     opt.value = m.id;
-    opt.textContent = m.label;
+    // Concise mobile labels so Chrome never widens the dropdown past narrow phone viewports
+    if (m.id === "qwen3.8-livetranslate-flash-realtime") {
+      opt.textContent = "Qwen3.8（默认 · 阿里百炼）";
+    } else if (m.id === "gemini-3.5-live-translate-preview") {
+      opt.textContent = "Gemini 3.5（Google Live）";
+    } else {
+      opt.textContent = m.label;
+    }
     el.modelSelect.appendChild(opt);
   }
   const validIds = new Set((cfg.models || []).map((m) => m.id));
-  // Mobile /host uses WebSocket uplink: prefer Gemini 3.5 when GEMINI_API_KEY is configured
-  // (avoids cross-Pacific Qwen WS stalls when hosted in US cloud regions).
+  // Mobile /host defaults to Qwen3.8 (falls back to Gemini only if DashScope key is absent)
   const smartDefault =
-    cfg.has_env_gemini_key && validIds.has("gemini-3.5-live-translate-preview")
-      ? "gemini-3.5-live-translate-preview"
-      : cfg.default_model;
+    validIds.has("qwen3.8-livetranslate-flash-realtime") &&
+    (cfg.has_env_dashscope_key || !cfg.has_env_gemini_key)
+      ? "qwen3.8-livetranslate-flash-realtime"
+      : validIds.has("gemini-3.5-live-translate-preview")
+        ? "gemini-3.5-live-translate-preview"
+        : cfg.default_model;
   el.modelSelect.value =
     prefs.model && validIds.has(prefs.model) ? prefs.model : smartDefault;
 

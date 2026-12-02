@@ -47,6 +47,12 @@
   box-sizing: border-box;
 }
 
+html,
+body {
+  max-width: 100%;
+  overflow-x: clip;
+}
+
 body {
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif;
@@ -203,6 +209,8 @@ body {
   border-radius: var(--radius);
   padding: 1rem 1.15rem;
   box-shadow: var(--shadow);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .card-header {
@@ -412,6 +420,8 @@ textarea:focus-visible {
 
 .field {
   margin-bottom: 0.85rem;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .compact-field {
@@ -469,6 +479,8 @@ input[type="password"],
 input[type="number"],
 textarea {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   background: var(--bg-subtle);
   color: var(--text);
   border: 1px solid var(--border);
@@ -476,6 +488,11 @@ textarea {
   padding: 0.52rem 0.68rem;
   font-size: 0.88rem;
   font-family: inherit;
+}
+
+select {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 textarea {

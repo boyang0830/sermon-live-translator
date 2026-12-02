@@ -20,6 +20,10 @@ html,
 body {
   margin: 0;
   padding: 0;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
+  -webkit-text-size-adjust: 100%;
   min-height: 100%;
   background: var(--bg);
   color: var(--text);
@@ -37,11 +41,13 @@ body {
 }
 
 .host-shell {
-  max-width: 560px;
+  width: 100%;
+  max-width: min(560px, 100%);
   margin: 0 auto;
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
+  overflow-x: clip;
   padding-bottom: calc(1.25rem + env(safe-area-inset-bottom));
 }
 
@@ -211,6 +217,9 @@ body {
   flex-direction: column;
   gap: 0.75rem;
   padding: 0.85rem;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .card {
@@ -218,6 +227,9 @@ body {
   border: 1px solid var(--border);
   border-radius: 14px;
   padding: 0.9rem;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .alert-banner {
@@ -263,23 +275,31 @@ body {
   display: flex;
   align-items: center;
   gap: 0.65rem;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .compact-row label {
   font-size: 0.82rem;
   color: var(--text-muted);
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .compact-row select {
-  flex: 1;
+  flex: 1 1 0;
+  width: 0;
   min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 0.52rem 0.65rem;
   border-radius: 9px;
   border: 1px solid var(--border);
   background: var(--bg);
   color: var(--text);
-  font-size: 0.86rem;
+  font-size: 16px;
 }
 
 .scene-hint {
@@ -548,6 +568,13 @@ body {
   display: flex;
   flex-direction: column;
   gap: 0.8rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.field {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .field label {
@@ -561,13 +588,20 @@ body {
 .field input,
 .field select {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   padding: 0.55rem 0.7rem;
   border-radius: 9px;
   border: 1px solid var(--border);
   background: var(--bg);
   color: var(--text);
-  font-size: 0.86rem;
+  font-size: 16px;
   font-family: inherit;
+}
+
+.field select {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .host-scripture-card {
