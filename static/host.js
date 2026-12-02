@@ -83,8 +83,6 @@ const el = {
   copyBilingualMinutesBtn: document.getElementById("copyBilingualMinutesBtn"),
   shareMinutesBtn: document.getElementById("shareMinutesBtn"),
   copyMinutesBtn: document.getElementById("copyMinutesBtn"),
-  downloadMinutesBtn: document.getElementById("downloadMinutesBtn"),
-  copyRawTranscriptBtn: document.getElementById("copyRawTranscriptBtn"),
   rawTranscriptDetails: document.getElementById("rawTranscriptDetails"),
   rawTranscriptSummary: document.getElementById("rawTranscriptSummary"),
   rawTranscriptEditor: document.getElementById("rawTranscriptEditor"),
@@ -894,63 +892,24 @@ async function shareMinutes() {
     if (err && err.name === "AbortError") return;
   }
 
-  // Fallback: save .txt file locally + copy to clipboard so user can paste directly into WeChat
-  downloadMinutesFile();
-  await copyTextReliable(text, el.minutesEditor);
-  flashButtonDone(el.shareMinutesBtn, "✅ 已保存并复制");
-  showToast("当前浏览器不支持直接分享文档，已自动保存 .txt 并复制到剪贴板，去微信粘贴即可");
+  // Fallback: copy to clipboard so user can paste directly into WeChat
+  await copyTextReliable(text);
+  flashButtonDone(el.shareMinutesBtn, "✅ 已复制");
+  showToast("当前浏览器不支持文档分享，已复制到剪贴板，去微信粘贴即可");
 }
 
 async function copyMinutes() {
   const text = (el.minutesEditor?.value || "").trim();
   if (!text) {
-    showToast("当前纪要为空，请先点「✨ 生成总结与待办」", true, 2200);
+    showToast("当前纪要为空，请先点「✨ 生成中文总结」", true, 2200);
     return;
   }
-  const ok = await copyTextReliable(text, el.minutesEditor);
+  const ok = await copyTextReliable(text);
   if (ok) {
     flashButtonDone(el.copyMinutesBtn, "✅ 已复制");
     showToast("✅ 已复制！切到微信长按粘贴即可发送", false, 2200);
   } else {
     showToast("自动复制受限，请长按纪要框全选复制", true, 2500);
-  }
-}
-
-function downloadMinutesFile() {
-  const text = getCombinedExportMinutes();
-  if (!text) {
-    showToast("当前纪要为空，请先点「✨ 生成中文总结」", true, 2200);
-    return;
-  }
-  const safeName = buildSafeMinutesFilename();
-  const blob = new Blob([text + "\n"], { type: "text/plain;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `${safeName}.txt`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 2500);
-  flashButtonDone(el.downloadMinutesBtn, "✅ 已保存");
-  showToast(`💾 已保存 ${safeName}.txt`, false, 2200);
-}
-
-async function copyRawTranscript() {
-  const raw = getActiveRawTranscript();
-  if (!raw) {
-    showToast("目前还没有会议原记录", true, 2200);
-    return;
-  }
-  if (el.rawTranscriptDetails) {
-    el.rawTranscriptDetails.open = true;
-  }
-  const ok = await copyTextReliable(raw, el.rawTranscriptEditor);
-  if (ok) {
-    flashButtonDone(el.copyRawTranscriptBtn, "✅ 已复制");
-    showToast("✅ 会议原记录已复制到剪贴板", false, 2200);
-  } else {
-    showToast("已展开原记录框，可长按全选复制", false, 2400);
   }
 }
 
@@ -1701,8 +1660,6 @@ async function init() {
   el.copyBilingualMinutesBtn?.addEventListener("click", copyBilingualMinutes);
   el.shareMinutesBtn?.addEventListener("click", shareMinutes);
   el.copyMinutesBtn?.addEventListener("click", copyMinutes);
-  el.downloadMinutesBtn?.addEventListener("click", downloadMinutesFile);
-  el.copyRawTranscriptBtn?.addEventListener("click", copyRawTranscript);
   el.resetMeetingLogBtn?.addEventListener("click", resetMeetingLog);
   el.minutesEditor?.addEventListener("input", scheduleSaveMeetingDraft);
   el.minutesEnEditor?.addEventListener("input", scheduleSaveMeetingDraft);

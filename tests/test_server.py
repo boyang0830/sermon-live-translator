@@ -1310,9 +1310,10 @@ def test_deacon_meeting_minutes_prompt_and_summarize_endpoint(monkeypatch):
         'id="rawTranscriptEditor"',
         'id="shareMinutesBtn"',
         'id="copyMinutesBtn"',
-        'id="downloadMinutesBtn"',
     ):
         assert elem_id in res_host.text
+    assert 'id="downloadMinutesBtn"' not in res_host.text
+    assert 'id="copyRawTranscriptBtn"' not in res_host.text
 
     # 2. Prompt builder formats bilingual / zh / en templates accurately
     p_bi = server.build_meeting_summary_prompt(
