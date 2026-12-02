@@ -428,23 +428,30 @@ function defaultMeetingTitle() {
   return `${todayIsoDate()} 教会执事会会议纪要`;
 }
 
-function showToast(message, isError = false, durationMs = 2200) {
+function showToast(message, isError = false, durationMs = 2000) {
   if (!el.hostToast || !message) return;
   clearTimeout(state.toastTimer);
+  el.hostToast.classList.remove("visible");
   el.hostToast.textContent = message;
   el.hostToast.classList.toggle("error", Boolean(isError));
+  // Force reflow so repeated rapid taps visibly re-trigger the slide-up pop animation every time
+  void el.hostToast.offsetWidth;
   el.hostToast.classList.add("visible");
   state.toastTimer = setTimeout(() => {
     el.hostToast?.classList.remove("visible");
   }, durationMs);
 }
 
-function flashButtonDone(btn, doneLabel, durationMs = 1800) {
+function flashButtonDone(btn, doneLabel, durationMs = 1600, restoreLabel = null) {
   if (!btn) return;
-  if (!btn.dataset.origLabel) {
-    btn.dataset.origLabel = btn.textContent;
+  if (restoreLabel) {
+    btn.dataset.origLabel = restoreLabel;
+  } else if (!btn.dataset.origLabel) {
+    btn.dataset.origLabel = btn.textContent.trim();
   }
   clearTimeout(btn._flashTimer);
+  btn.classList.remove("btn-done");
+  void btn.offsetWidth;
   btn.textContent = doneLabel;
   btn.classList.add("btn-done");
   btn._flashTimer = setTimeout(() => {
@@ -602,7 +609,9 @@ async function handleGenerateMinutes() {
   }
 
   const btn = el.generateMinutesBtn;
+  const origGenLabel = "✨ 生成中文总结";
   if (btn) {
+    btn.dataset.origLabel = origGenLabel;
     btn.disabled = true;
     btn.textContent = "⏳ 整理纪要中...";
   }
@@ -642,8 +651,8 @@ async function handleGenerateMinutes() {
     if (el.minutesStatusHint) {
       el.minutesStatusHint.textContent = `✅ 已生成会议总结与待办（${data.model || "AI"}），点文本框可直接修改，再点「💬 复制发微信」或「📤 分享文档」。`;
     }
-    flashButtonDone(el.generateMinutesBtn, "✅ 已生成！");
-    showToast("✅ 会议总结与待办已生成，可直接修改并复制发微信！");
+    flashButtonDone(el.generateMinutesBtn, "✅ 已生成！", 1600, origGenLabel);
+    showToast("✅ 会议总结与待办已生成");
   } catch (err) {
     showAlert(`请求生成会议总结失败：${err.message}`);
     showToast(`生成失败：${err.message}`, true);
@@ -651,7 +660,7 @@ async function handleGenerateMinutes() {
     if (btn) {
       btn.disabled = false;
       if (!btn.classList.contains("btn-done")) {
-        btn.textContent = "✨ 生成中文总结";
+        btn.textContent = origGenLabel;
       }
     }
   }
@@ -669,12 +678,14 @@ function getCombinedExportMinutes() {
 async function handleTranslateMinutesToEnglish() {
   const srcText = (el.minutesEditor?.value || "").trim();
   if (srcText.length < 5) {
-    showToast("请先生成或输入中文会议总结，再点击翻译为英文", true, 2400);
+    showToast("请先生成或输入中文会议总结，再点击翻译为英文", true, 2200);
     return;
   }
 
   const btn = el.translateMinutesBtn;
+  const origTrLabel = "🌐 将上方总结翻译成英文版（发给美国同工）";
   if (btn) {
+    btn.dataset.origLabel = origTrLabel;
     btn.disabled = true;
     btn.textContent = "⏳ 正在翻译成英文...";
   }
@@ -686,7 +697,7 @@ async function handleTranslateMinutesToEnglish() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      showToast(data.error || `翻译失败（HTTP ${res.status}）`, true, 2600);
+      showToast(data.error || `翻译失败（HTTP ${res.status}）`, true, 2400);
       return;
     }
     if (el.minutesEnEditor) {
@@ -694,15 +705,15 @@ async function handleTranslateMinutesToEnglish() {
     }
     el.minutesEnSection?.classList.remove("hidden");
     saveMeetingDraftNow();
-    flashButtonDone(btn, "✅ 已生成英文版");
-    showToast("✅ 英文版会议纪要已生成，可编辑或复制发给美国同工", false, 2400);
+    flashButtonDone(btn, "✅ 已生成英文版", 1600, origTrLabel);
+    showToast("✅ 英文版会议纪要已生成", false, 2000);
   } catch (err) {
-    showToast(`翻译请求失败：${err.message}`, true, 2600);
+    showToast(`翻译请求失败：${err.message}`, true, 2400);
   } finally {
     if (btn) {
       btn.disabled = false;
       if (!btn.classList.contains("btn-done")) {
-        btn.textContent = "🌐 将上方总结翻译成英文版（发给美国同工）";
+        btn.textContent = origTrLabel;
       }
     }
   }
