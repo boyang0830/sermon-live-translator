@@ -1,4 +1,5 @@
 import { Pcm24kPlayer } from "/static/audio-player.js?v=7";
+import { QwenWebRtcClient } from "/static/qwen-webrtc.js?v=5";
 
 const PREFS_KEY = "sermon_mobile_host_prefs_v2";
 const PREV_PREFS_KEY = "sermon_mobile_host_prefs_v1";
@@ -70,6 +71,10 @@ const el = {
   copyMinutesBtn: document.getElementById("copyMinutesBtn"),
   downloadMinutesBtn: document.getElementById("downloadMinutesBtn"),
   copyRawTranscriptBtn: document.getElementById("copyRawTranscriptBtn"),
+  rawTranscriptDetails: document.getElementById("rawTranscriptDetails"),
+  rawTranscriptSummary: document.getElementById("rawTranscriptSummary"),
+  rawTranscriptPreview: document.getElementById("rawTranscriptPreview"),
+  hostToast: document.getElementById("hostToast"),
 
   moreSettingsSummary: document.getElementById("moreSettingsSummary"),
   bibleVersionField: document.getElementById("bibleVersionField"),
@@ -99,6 +104,9 @@ const state = {
   running: false,
   paused: false,
   ws: null,
+  broadcastWs: null,
+  webrtcClient: null,
+  activeTransport: "websocket", // "webrtc" | "websocket"
   captureCtx: null,
   mediaStream: null,
   workletNode: null,
@@ -106,6 +114,7 @@ const state = {
   timerHandle: null,
   startedAtMs: null,
   pollHandle: null,
+  toastTimer: null,
 
   listenUrl: `${window.location.origin}/listen`,
   roomPin: "",
@@ -121,7 +130,7 @@ const state = {
 };
 
 const player = new Pcm24kPlayer({
-  lookaheadSeconds: 0.24,
+  lookaheadSeconds: 0.35,
   maxBufferSeconds: 12.0,
   enableKeepAlive: true,
 });
@@ -202,9 +211,12 @@ function updateSceneHint() {
   const isQwen = String(el.modelSelect?.value || "").startsWith("qwen");
   if (el.sceneHint) {
     if (isMeeting) {
+      const hasRtc = Boolean(state.config?.has_env_workspace_id);
       el.sceneHint.textContent = isQwen
-        ? "多人会议（Qwen3.8）：自动跟随不同发言人变声 + 多人断句，关闭圣经卡片与神学词表（英文发言不反向翻中文）。"
-        : "多人会议（Gemini 3.5）：口语会议模式，美方偶尔说英文时自动静音不复述，关闭圣经卡片（固定单一译员音色）。";
+        ? hasRtc
+          ? "执事会/会议（Qwen3.8 WebRTC 低延迟直连）：已关闭圣经弹窗与神学词表，会后可一键生成中英纪要与待办。"
+          : "执事会/会议（Qwen3.8 流畅模式）：已关闭圣经弹窗与神学词表（若在 Render 填入 DASHSCOPE_WORKSPACE_ID 可自动启用 WebRTC 极速防卡顿）。"
+        : "执事会/会议（Gemini 3.5）：口语会议模式，美方偶尔说英文时自动静音不复述，会后可一键生成中英纪要与待办。";
     } else {
       el.sceneHint.textContent =
         "单人讲道：锁定主讲员音色，开启自动圣经经文卡片与基督教神学术语词典。";
@@ -408,9 +420,44 @@ function defaultMeetingTitle() {
   return `${todayIsoDate()} 教会执事会会议纪要`;
 }
 
+function showToast(message, isError = false, durationMs = 3200) {
+  if (!el.hostToast || !message) return;
+  clearTimeout(state.toastTimer);
+  el.hostToast.textContent = message;
+  el.hostToast.classList.toggle("error", Boolean(isError));
+  el.hostToast.classList.add("visible");
+  state.toastTimer = setTimeout(() => {
+    el.hostToast?.classList.remove("visible");
+  }, durationMs);
+}
+
+function flashButtonDone(btn, doneLabel, durationMs = 2200) {
+  if (!btn) return;
+  if (!btn.dataset.origLabel) {
+    btn.dataset.origLabel = btn.textContent;
+  }
+  clearTimeout(btn._flashTimer);
+  btn.textContent = doneLabel;
+  btn.classList.add("btn-done");
+  btn._flashTimer = setTimeout(() => {
+    btn.textContent = btn.dataset.origLabel || btn.textContent;
+    btn.classList.remove("btn-done");
+  }, durationMs);
+}
+
 function updateTranscriptBadge() {
-  if (!el.transcriptCountBadge) return;
-  el.transcriptCountBadge.textContent = `已记 ${state.meetingTurnOrder.length} 句`;
+  const n = state.meetingTurnOrder.length;
+  if (el.transcriptCountBadge) {
+    el.transcriptCountBadge.textContent = `已记 ${n} 句`;
+  }
+  if (el.rawTranscriptSummary) {
+    el.rawTranscriptSummary.textContent = `👁 查看完整会议原记录（${n} 句）`;
+  }
+  if (el.rawTranscriptPreview) {
+    const raw = buildFormattedRawTranscript();
+    el.rawTranscriptPreview.textContent =
+      raw || "暂无记录（开会发言后会自动出现在这里）";
+  }
 }
 
 function scheduleSaveMeetingDraft() {
@@ -499,6 +546,9 @@ function recordMeetingTurn(turnId, field, text, append = false) {
   } else {
     rec[field] = clean;
   }
+  if (el.rawTranscriptDetails?.open && el.rawTranscriptPreview) {
+    el.rawTranscriptPreview.textContent = buildFormattedRawTranscript() || "暂无记录";
+  }
   scheduleSaveMeetingDraft();
 }
 
@@ -564,84 +614,151 @@ async function handleGenerateMinutes() {
     }
     saveMeetingDraftNow();
     if (el.minutesStatusHint) {
-      el.minutesStatusHint.textContent = `✅ 已生成会议总结与待办（${data.model || "AI"}），你可以直接点击下方文本框修改，再一键转发或保存。`;
+      el.minutesStatusHint.textContent = `✅ 已生成会议总结与待办（${data.model || "AI"}），点文本框可直接修改，再点「💬 复制发微信」或「📤 分享文档」。`;
     }
-    showAlert("✅ 会议总结与待办事项已生成，可直接修改并一键转发！", "info");
+    flashButtonDone(el.generateMinutesBtn, "✅ 已生成！");
+    showToast("✅ 会议总结与待办已生成，可直接修改并复制发微信！");
   } catch (err) {
     showAlert(`请求生成会议总结失败：${err.message}`);
+    showToast(`生成失败：${err.message}`, true);
   } finally {
     if (btn) {
       btn.disabled = false;
-      btn.textContent = "✨ 生成总结与待办";
+      if (!btn.classList.contains("btn-done")) {
+        btn.textContent = "✨ 生成总结与待办";
+      }
     }
   }
+}
+
+function buildSafeMinutesFilename() {
+  const title = (el.meetingTitleInput?.value || "").trim() || defaultMeetingTitle();
+  return title.replace(/[\\/:*?"<>|]+/g, "-").slice(0, 60) || `meeting-${todayIsoDate()}`;
+}
+
+async function copyTextReliable(text, fallbackInput = null) {
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to execCommand fallback (some mobile browsers require synchronous selection)
+    }
+  }
+  try {
+    const tmp = document.createElement("textarea");
+    tmp.value = text;
+    tmp.setAttribute("readonly", "");
+    tmp.style.position = "fixed";
+    tmp.style.opacity = "0";
+    tmp.style.left = "-9999px";
+    document.body.appendChild(tmp);
+    tmp.focus();
+    tmp.select();
+    tmp.setSelectionRange(0, text.length);
+    const ok = document.execCommand("copy");
+    tmp.remove();
+    if (ok) return true;
+  } catch {
+    // Ignore
+  }
+  if (fallbackInput) {
+    try {
+      fallbackInput.focus();
+      fallbackInput.select();
+      return Boolean(document.execCommand("copy"));
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 async function shareMinutes() {
   const text = (el.minutesEditor?.value || "").trim();
   if (!text) {
-    showAlert("请先点击「✨ 生成总结与待办」，或在文本框中输入纪要内容。");
+    showToast("请先点击「✨ 生成总结与待办」再分享文档", true);
     return;
   }
+  const safeName = buildSafeMinutesFilename();
   const title = (el.meetingTitleInput?.value || "").trim() || defaultMeetingTitle();
-  if (navigator.share) {
-    try {
-      await navigator.share({ title, text });
-      return;
-    } catch (err) {
-      if (err && err.name === "AbortError") return;
+
+  // WeChat rejects plain-text navigator.share({ title, text }) with "不支持的分享类型",
+  // so package as a real .txt File which WeChat, AirDrop, Mail, WhatsApp & Files all support!
+  try {
+    if (typeof File !== "undefined" && navigator.share) {
+      const txtFile = new File([text + "\n"], `${safeName}.txt`, { type: "text/plain" });
+      if (typeof navigator.canShare === "function" && navigator.canShare({ files: [txtFile] })) {
+        await navigator.share({ title, files: [txtFile] });
+        flashButtonDone(el.shareMinutesBtn, "✅ 已分享");
+        showToast("✅ 已调起系统文档分享（支持微信 / 邮件 / 备忘录）");
+        return;
+      }
     }
+  } catch (err) {
+    if (err && err.name === "AbortError") return;
   }
-  await copyMinutes();
+
+  // Fallback: save .txt file locally + copy to clipboard so user can paste directly into WeChat
+  downloadMinutesFile();
+  await copyTextReliable(text, el.minutesEditor);
+  flashButtonDone(el.shareMinutesBtn, "✅ 已保存并复制");
+  showToast("当前浏览器不支持直接分享文档，已自动保存 .txt 并复制到剪贴板，去微信粘贴即可");
 }
 
 async function copyMinutes() {
   const text = (el.minutesEditor?.value || "").trim();
   if (!text) {
-    showAlert("当前纪要为空，请先点击「✨ 生成总结与待办」。");
+    showToast("当前纪要为空，请先点击「✨ 生成总结与待办」", true);
     return;
   }
-  try {
-    await navigator.clipboard.writeText(text);
-    showAlert("✅ 已复制会议总结与待办到剪贴板，可直接粘贴到微信群或邮件。", "info");
-  } catch {
-    el.minutesEditor?.select();
-    document.execCommand?.("copy");
-    showAlert("✅ 已尝试复制会议纪要，若未成功可长按文本框全选复制。", "info");
+  const ok = await copyTextReliable(text, el.minutesEditor);
+  if (ok) {
+    flashButtonDone(el.copyMinutesBtn, "✅ 已复制！去微信粘贴");
+    showToast("✅ 纪要已复制到剪贴板！打开微信群长按输入框 → 粘贴即可发送", false, 4000);
+  } else {
+    showToast("自动复制受限，请长按上方纪要文本框全选复制", true, 4000);
   }
 }
 
 function downloadMinutesFile() {
   const text = (el.minutesEditor?.value || "").trim();
   if (!text) {
-    showAlert("当前纪要为空，请先点击「✨ 生成总结与待办」。");
+    showToast("当前纪要为空，请先点击「✨ 生成总结与待办」", true);
     return;
   }
-  const title = (el.meetingTitleInput?.value || "").trim() || defaultMeetingTitle();
-  const safeName = title.replace(/[\\/:*?"<>|]+/g, "-").slice(0, 60) || `meeting-${todayIsoDate()}`;
-  const blob = new Blob([text + "\n"], { type: "text/markdown;charset=utf-8" });
+  const safeName = buildSafeMinutesFilename();
+  const blob = new Blob([text + "\n"], { type: "text/plain;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `${safeName}.md`;
+  a.download = `${safeName}.txt`;
   document.body.appendChild(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 2000);
-  showAlert(`💾 已保存文件：${safeName}.md`, "info");
+  setTimeout(() => URL.revokeObjectURL(url), 2500);
+  flashButtonDone(el.downloadMinutesBtn, "✅ 已保存");
+  showToast(`💾 已下载 ${safeName}.txt，请在手机「文件 / 下载」中查看`, false, 4000);
 }
 
 async function copyRawTranscript() {
   const raw = buildFormattedRawTranscript();
   if (!raw) {
-    showAlert("目前还没有会议发言原记录。");
+    showToast("目前还没有会议发言原记录（开会发言后会自动记录）", true);
     return;
   }
-  try {
-    await navigator.clipboard.writeText(raw);
-    showAlert(`✅ 已复制全部 ${state.meetingTurnOrder.length} 句会议原始双语记录。`, "info");
-  } catch {
-    showAlert("复制原记录失败，请检查浏览器剪贴板权限。");
+  if (el.rawTranscriptPreview) {
+    el.rawTranscriptPreview.textContent = raw;
+  }
+  if (el.rawTranscriptDetails) {
+    el.rawTranscriptDetails.open = true;
+  }
+  const ok = await copyTextReliable(raw);
+  if (ok) {
+    flashButtonDone(el.copyRawTranscriptBtn, "✅ 已复制原记录");
+    showToast(`✅ 已复制全部 ${state.meetingTurnOrder.length} 句原记录到剪贴板（下方已同步展开，也可粘贴到微信/备忘录）`, false, 4200);
+  } else {
+    showToast("下方已展开全部原始记录，可长按文字复制", false, 4000);
   }
 }
 
@@ -733,10 +850,201 @@ async function stopMicCapture() {
   el.vuPct.textContent = "0%";
 }
 
+function sendHostBroadcastJson(payload) {
+  if (state.broadcastWs && state.broadcastWs.readyState === WebSocket.OPEN) {
+    try {
+      state.broadcastWs.send(JSON.stringify(payload));
+    } catch {
+      // Ignore
+    }
+  }
+}
+
+function openHostBroadcastUplink(meta) {
+  closeHostBroadcastUplink(false);
+  const proto = window.location.protocol === "https:" ? "wss" : "ws";
+  const bws = new WebSocket(`${proto}://${window.location.host}/ws/broadcast`);
+  bws.binaryType = "arraybuffer";
+  state.broadcastWs = bws;
+
+  bws.onopen = () => {
+    sendHostBroadcastJson({
+      type: "broadcast_start",
+      model: meta.model,
+      direction: meta.direction,
+      transport: "webrtc",
+      bible_version: meta.bibleVersion,
+      scripture_passage: meta.scripturePassage,
+      scripture_auto_detect: meta.scriptureAutoDetect,
+    });
+  };
+  bws.onmessage = (event) => {
+    if (typeof event.data !== "string") return;
+    try {
+      const msg = JSON.parse(event.data);
+      if (msg.type === "listener_count") updateListenerCount(msg.count);
+      else if (msg.type === "scripture_card") renderHostScriptureCard(msg);
+      else if (msg.type === "scripture_clear") renderHostScriptureCard(null);
+    } catch {
+      // Ignore
+    }
+  };
+}
+
+function closeHostBroadcastUplink(notify = true) {
+  if (!state.broadcastWs) return;
+  const bws = state.broadcastWs;
+  state.broadcastWs = null;
+  if (notify && bws.readyState === WebSocket.OPEN) {
+    try {
+      bws.send(JSON.stringify({ type: "broadcast_stop" }));
+    } catch {
+      // Ignore
+    }
+  }
+  try {
+    bws.close();
+  } catch {
+    // Ignore
+  }
+}
+
+async function startQwenWebRtcBroadcast() {
+  const dirSpec = (state.config?.directions || []).find((d) => d.id === state.direction);
+  const isMeeting = state.sceneMode === "meeting";
+  const regId = state.config?.default_dashscope_region || "cn-beijing";
+  const regSpec = (state.config?.dashscope_regions || []).find((r) => r.id === regId) || null;
+
+  state.activeTransport = "webrtc";
+  state.running = true;
+  state.paused = false;
+  state.startedAtMs = Date.now();
+  clearInterval(state.timerHandle);
+  state.timerHandle = setInterval(() => {
+    if (state.startedAtMs) {
+      el.timerText.textContent = formatClock(Date.now() - state.startedAtMs);
+    }
+  }, 1000);
+  setUiState("connecting", "正在建立 Qwen3.8 WebRTC UDP 低延迟直连...");
+  requestWakeLock();
+
+  openHostBroadcastUplink({
+    model: el.modelSelect.value,
+    direction: state.direction,
+    bibleVersion: el.bibleVersionSelect?.value || "ESV",
+    scripturePassage: isMeeting ? "" : el.scripturePassageInput?.value || "",
+    scriptureAutoDetect: !isMeeting,
+  });
+
+  const client = new QwenWebRtcClient({
+    onStatus: (mode, message) => {
+      if (mode === "live") {
+        showAlert("");
+        setUiState("live", "Qwen3.8 WebRTC 极速广播中（放桌中间即可）");
+      } else if (mode === "connecting") {
+        setUiState("connecting", message || "正在连接 Qwen3.8 WebRTC...");
+      } else if (mode === "error") {
+        showAlert(message || "Qwen WebRTC 连接异常");
+      }
+    },
+    onVuLevel: (rms) => {
+      const pct = Math.min(100, Math.round((rms || 0) * 320));
+      el.vuFill.style.width = `${pct}%`;
+      el.vuPct.textContent = `${pct}%`;
+    },
+    onInputTranscriptReplace: (turnId, confirmed, stash) => {
+      recordMeetingTurn(turnId, "source", (confirmed || "") + (stash || ""), false);
+      sendHostBroadcastJson({
+        type: "input_transcript_replace",
+        turn_id: turnId,
+        text: confirmed || "",
+        stash: stash || "",
+      });
+    },
+    onOutputTranscriptReplace: (turnId, confirmed, stash) => {
+      renderCaptionLine(turnId, confirmed, stash || "", false);
+      recordMeetingTurn(turnId, "target", (confirmed || "") + (stash || ""), false);
+      sendHostBroadcastJson({
+        type: "output_transcript_replace",
+        turn_id: turnId,
+        text: confirmed || "",
+        stash: stash || "",
+      });
+    },
+    onOutputTranscriptDelta: (turnId, delta) => {
+      renderCaptionLine(turnId, delta, "", true);
+      recordMeetingTurn(turnId, "target", delta, true);
+      sendHostBroadcastJson({
+        type: "output_transcript",
+        turn_id: turnId,
+        text: delta || "",
+      });
+    },
+    onTurnComplete: (turnId) => {
+      const entry = state.entriesByTurn.get(`${state.sessionGen}:${Number(turnId)}`);
+      if (entry && entry.stash) {
+        entry.text = (entry.text + entry.stash).trim();
+        entry.stash = "";
+        entry.cSpan.textContent = entry.text;
+        entry.sSpan.textContent = "";
+      }
+      saveMeetingDraftNow();
+      sendHostBroadcastJson({ type: "turn_complete", turn_id: turnId });
+    },
+    onBroadcastAudio: (pcmBuffer) => {
+      if (state.broadcastWs && state.broadcastWs.readyState === WebSocket.OPEN && pcmBuffer) {
+        try {
+          state.broadcastWs.send(pcmBuffer);
+        } catch {
+          // Ignore
+        }
+      }
+    },
+    onStats: (stats) => updateCost(stats),
+    onError: (msg, fatal) => {
+      showAlert(msg || "Qwen WebRTC 异常");
+      if (fatal) stopBroadcast(false);
+    },
+  });
+  client.setMuted(!el.monitorAudioToggle.checked);
+  state.webrtcClient = client;
+
+  await client.start({
+    model: el.modelSelect.value,
+    direction: state.direction,
+    dashscopeRegion: regId,
+    regionSpec: regSpec,
+    qwenVoiceMode: "clone_once",
+    qwenVadMode: "sermon_fast",
+    glossary: isMeeting ? "" : dirSpec?.default_glossary || "",
+    sermonContext: el.contextInput.value,
+    bibleVersion: el.bibleVersionSelect?.value || "ESV",
+    scripturePassage: isMeeting ? "" : el.scripturePassageInput?.value || "",
+    saveTranscript: true,
+    mixerCleanMode: false,
+  });
+}
+
 async function startBroadcast() {
   showAlert("");
   savePrefs();
   state.sessionGen += 1;
+
+  const isQwen = String(el.modelSelect?.value || "").startsWith("qwen");
+  // Prefer Qwen3.8 WebRTC UDP direct on mobile whenever Workspace ID is configured in Render/.env
+  // (eliminates cross-Pacific TCP jitter & stutter completely; falls back to WebSocket automatically).
+  if (isQwen && state.config?.has_env_workspace_id && typeof RTCPeerConnection !== "undefined") {
+    try {
+      await startQwenWebRtcBroadcast();
+      return;
+    } catch (err) {
+      console.warn("Mobile Qwen WebRTC failed, falling back to WebSocket:", err);
+      await stopBroadcast(false);
+      state.sessionGen += 1;
+    }
+  }
+
+  state.activeTransport = "websocket";
 
   if (el.monitorAudioToggle.checked) {
     await player.ensureReady();
@@ -785,8 +1093,8 @@ async function startBroadcast() {
         scripture_passage: isMeeting ? "" : el.scripturePassageInput?.value || "",
         scripture_auto_detect: !isMeeting,
         echo_target_language: false,
-        qwen_voice_mode: isMeeting ? "clone_always" : "clone_once",
-        qwen_vad_mode: isMeeting ? "speaker_fast" : "sermon_fast",
+        qwen_voice_mode: "clone_once",
+        qwen_vad_mode: "sermon_fast",
         save_transcript: true,
         mute_soundbooth_audio: !el.monitorAudioToggle.checked,
       })
@@ -872,12 +1180,23 @@ function updateCost(stats) {
 }
 
 function togglePause() {
-  if (!state.running || !state.ws || state.ws.readyState !== WebSocket.OPEN) return;
+  if (!state.running) return;
+  if (state.activeTransport === "webrtc" && state.webrtcClient) {
+    state.paused = !state.paused;
+    state.webrtcClient.setPaused(state.paused);
+    sendHostBroadcastJson({ type: "pause_state", paused: state.paused });
+    setUiState(
+      state.paused ? "paused" : "live",
+      state.paused ? "已暂停收音（休会/祷告中）" : "已恢复 WebRTC 实时广播"
+    );
+    return;
+  }
+  if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;
   state.paused = !state.paused;
   state.ws.send(JSON.stringify({ type: state.paused ? "pause" : "resume" }));
   setUiState(
     state.paused ? "paused" : "live",
-    state.paused ? "已暂停收音（唱诗/祷告中）" : "已恢复小组实时广播"
+    state.paused ? "已暂停收音（休会/祷告中）" : "已恢复小组实时广播"
   );
 }
 
@@ -889,6 +1208,12 @@ async function stopBroadcast(notify = true) {
   releaseWakeLock();
   player.clearQueue();
   renderHostScriptureCard(null);
+  closeHostBroadcastUplink(notify);
+  if (state.webrtcClient) {
+    const rtc = state.webrtcClient;
+    state.webrtcClient = null;
+    await rtc.stop().catch(() => {});
+  }
   await stopMicCapture();
 
   if (state.ws) {
@@ -1092,6 +1417,9 @@ async function init() {
 
   el.monitorAudioToggle.addEventListener("change", async () => {
     const enabled = el.monitorAudioToggle.checked;
+    if (state.webrtcClient) {
+      state.webrtcClient.setMuted(!enabled);
+    }
     if (enabled) {
       await player.ensureReady();
       player.setMuted(false);

@@ -11,7 +11,7 @@
   <link rel="manifest" href="/static/host-manifest.json" />
   <link rel="apple-touch-icon" href="/static/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
-  <link rel="stylesheet" href="/static/host.css?v=5" />
+  <link rel="stylesheet" href="/static/host.css?v=6" />
 </head>
 <body>
   <div class="host-shell">
@@ -227,11 +227,11 @@
         ></textarea>
 
         <div class="minutes-actions">
-          <button type="button" class="btn-sm btn-primary" id="shareMinutesBtn">
-            📤 一键转发 / 分享
+          <button type="button" class="btn-sm btn-primary" id="copyMinutesBtn">
+            💬 复制发微信
           </button>
-          <button type="button" class="btn-sm btn-ghost" id="copyMinutesBtn">
-            📋 复制纪要
+          <button type="button" class="btn-sm btn-ghost" id="shareMinutesBtn">
+            📤 分享文档
           </button>
           <button type="button" class="btn-sm btn-ghost" id="downloadMinutesBtn">
             💾 保存文件
@@ -240,6 +240,11 @@
             🗒 复制原记录
           </button>
         </div>
+
+        <details class="raw-transcript-details" id="rawTranscriptDetails">
+          <summary id="rawTranscriptSummary">👁 查看完整会议原记录（0 句）</summary>
+          <pre class="raw-transcript-box" id="rawTranscriptPreview">暂无记录（开会发言后会自动出现在这里）</pre>
+        </details>
       </section>
 
       <!-- Collapsible Small-Group Context & Room PIN Settings -->
@@ -314,6 +319,9 @@
     </div>
   </div>
 
-  <script type="module" src="/static/host.js?v=10"></script>
+  <!-- Floating Bottom Toast Feedback (always visible even when scrolled down) -->
+  <div class="host-toast" id="hostToast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="/static/host.js?v=11"></script>
 </body>
 </html>

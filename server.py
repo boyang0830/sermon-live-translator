@@ -3259,10 +3259,10 @@ async def api_qrcode(request: Request) -> Response:
 
 async def ws_broadcast(websocket: WebSocket) -> None:
     """
-    Local-only soundbooth uplink WebSocket used by Qwen3.8 WebRTC mode to feed
+    Authorized host uplink WebSocket used by Qwen3.8 WebRTC mode to feed
     translated 24kHz PCM audio + live captions into BroadcastHub for N congregation phones.
     """
-    if not is_local_admin_request(websocket):
+    if not is_authorized_host(websocket):
         await websocket.close(code=4403)
         return
 

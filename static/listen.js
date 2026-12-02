@@ -161,7 +161,7 @@ function t(key) {
 }
 
 const player = new Pcm24kPlayer({
-  lookaheadSeconds: 0.24,
+  lookaheadSeconds: 0.32,
   maxBufferSeconds: 12.0,
   turnClearHoldMs: 950,
   enableKeepAlive: true,
