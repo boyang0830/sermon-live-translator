@@ -973,35 +973,47 @@ button:disabled {
   resize: vertical;
 }
 
-/* Fixed Floating Bottom Toast */
+/* Fixed Floating Top-Center Toast (always visible even if mobile keyboard is open!) */
 .host-toast {
   position: fixed;
   left: 50%;
-  bottom: calc(1.1rem + env(safe-area-inset-bottom));
-  transform: translate(-50%, 24px);
-  max-width: min(92vw, 480px);
-  padding: 0.72rem 1.05rem;
+  top: calc(4.25rem + env(safe-area-inset-top));
+  transform: translate(-50%, -14px) scale(0.96);
+  max-width: min(92vw, 460px);
+  padding: 0.72rem 1.1rem;
   border-radius: 12px;
-  background: rgba(15, 23, 42, 0.96);
-  border: 1px solid rgba(76, 141, 255, 0.55);
-  color: #f8fafc;
-  font-size: 0.86rem;
-  font-weight: 600;
+  background: rgba(15, 23, 42, 0.97);
+  border: 1.5px solid rgba(34, 197, 94, 0.72);
+  color: #ecfdf5;
+  font-size: 0.88rem;
+  font-weight: 650;
   line-height: 1.4;
   text-align: center;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
   opacity: 0;
   pointer-events: none;
-  z-index: 999;
+  z-index: 1200;
   transition: opacity 0.2s ease, transform 0.2s ease;
 }
 
 .host-toast.visible {
   opacity: 1;
-  transform: translate(-50%, 0);
+  transform: translate(-50%, 0) scale(1);
+  animation: toastPopIn 0.22s ease-out;
 }
 
 .host-toast.error {
-  border-color: rgba(239, 68, 68, 0.65);
+  border-color: rgba(239, 68, 68, 0.75);
   color: #fecaca;
+}
+
+@keyframes toastPopIn {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -14px) scale(0.94);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
 }

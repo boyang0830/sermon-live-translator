@@ -442,12 +442,15 @@ function showToast(message, isError = false, durationMs = 2000) {
   el.hostToast.classList.remove("visible");
   el.hostToast.textContent = message;
   el.hostToast.classList.toggle("error", Boolean(isError));
-  // Force reflow so repeated rapid taps visibly re-trigger the slide-up pop animation every time
-  void el.hostToast.offsetWidth;
-  el.hostToast.classList.add("visible");
-  state.toastTimer = setTimeout(() => {
-    el.hostToast?.classList.remove("visible");
-  }, durationMs);
+  // Double-frame reset guarantees CSS @keyframes toastPopIn replays visibly on EVERY click (1st, 2nd, 3rd...)
+  requestAnimationFrame(() => {
+    void el.hostToast?.offsetWidth;
+    el.hostToast?.classList.add("visible");
+    clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(() => {
+      el.hostToast?.classList.remove("visible");
+    }, durationMs);
+  });
 }
 
 function flashButtonDone(btn, doneLabel, durationMs = 1600, restoreLabel = null) {
@@ -836,42 +839,34 @@ function buildSafeMinutesFilename() {
   return title.replace(/[\\/:*?"<>|]+/g, "-").slice(0, 60) || `meeting-${todayIsoDate()}`;
 }
 
-async function copyTextReliable(text, fallbackInput = null) {
+async function copyTextReliable(text) {
   if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
     try {
       await navigator.clipboard.writeText(text);
       return true;
     } catch {
-      // Fall through to execCommand fallback (some mobile browsers require synchronous selection)
+      // Fall through to offscreen readonly textarea execCommand fallback
     }
   }
   try {
     const tmp = document.createElement("textarea");
     tmp.value = text;
     tmp.setAttribute("readonly", "");
+    tmp.setAttribute("inputmode", "none");
     tmp.style.position = "fixed";
-    tmp.style.opacity = "0";
+    tmp.style.top = "0";
     tmp.style.left = "-9999px";
+    tmp.style.opacity = "0";
     document.body.appendChild(tmp);
-    tmp.focus();
     tmp.select();
     tmp.setSelectionRange(0, text.length);
     const ok = document.execCommand("copy");
+    tmp.blur();
     tmp.remove();
-    if (ok) return true;
+    return Boolean(ok);
   } catch {
-    // Ignore
+    return false;
   }
-  if (fallbackInput) {
-    try {
-      fallbackInput.focus();
-      fallbackInput.select();
-      return Boolean(document.execCommand("copy"));
-    } catch {
-      return false;
-    }
-  }
-  return false;
 }
 
 async function shareMinutes() {
