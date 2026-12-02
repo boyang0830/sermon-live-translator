@@ -11,7 +11,7 @@
   <link rel="manifest" href="/static/host-manifest.json" />
   <link rel="apple-touch-icon" href="/static/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
-  <link rel="stylesheet" href="/static/host.css?v=6" />
+  <link rel="stylesheet" href="/static/host.css?v=7" />
 </head>
 <body>
   <div class="host-shell">
@@ -77,11 +77,11 @@
         </div>
 
         <div class="seg-group" role="radiogroup" aria-label="使用场景">
-          <button type="button" class="seg-btn active" id="sceneSermonBtn" data-scene="sermon">
-            📖 单人讲道
-          </button>
-          <button type="button" class="seg-btn" id="sceneMeetingBtn" data-scene="meeting">
+          <button type="button" class="seg-btn active" id="sceneMeetingBtn" data-scene="meeting">
             👥 执事会 / 会议
+          </button>
+          <button type="button" class="seg-btn" id="sceneSermonBtn" data-scene="sermon">
+            📖 单人讲道
           </button>
         </div>
 
@@ -90,7 +90,7 @@
           <select id="modelSelect"></select>
         </div>
         <p class="scene-hint" id="sceneHint">
-          单人讲道：锁定主讲员音色，开启自动圣经经文卡片与神学术语词典。
+          执事会/会议：关闭圣经弹窗与神学词表，会后可修改记录并一键生成中英总结与待办。
         </p>
       </section>
 
@@ -189,7 +189,9 @@
         <div class="card-top">
           <div class="minutes-title-row">
             <h2>📝 会议总结与待办</h2>
-            <span class="badge-count" id="transcriptCountBadge">已记 0 句</span>
+            <button type="button" class="badge-count badge-count-btn" id="transcriptCountBadge" title="点击展开查看或修改会议原记录">
+              已记 0 句 · 查看/修改 ▾
+            </button>
           </div>
           <button type="button" class="btn-text" id="resetMeetingLogBtn" title="清空本次会议文字记录，开始新会议">
             清空记录
@@ -204,6 +206,21 @@
           />
         </div>
 
+        <!-- Editable Raw Transcript Drawer (Edit BEFORE generating AI summary!) -->
+        <details class="raw-transcript-details" id="rawTranscriptDetails">
+          <summary id="rawTranscriptSummary">✏️ 查看 / 修改会议原记录（0 句 · 可先改字再让 AI 总结）</summary>
+          <div class="raw-transcript-toolbar">
+            <span class="help-text">可直接修改人名、金额或补充要点，点击下方「生成总结与待办」时会按你修改后的记录来总结。</span>
+            <button type="button" class="btn-text" id="syncRawTranscriptBtn">恢复自动记录</button>
+          </div>
+          <textarea
+            class="raw-transcript-editor"
+            id="rawTranscriptEditor"
+            rows="7"
+            placeholder="开会发言后会自动记录在这里，你也可以直接打字修改或补充内容，再点下方「✨ 生成总结与待办」。"
+          ></textarea>
+        </details>
+
         <div class="minutes-gen-row">
           <select id="minutesLangSelect" aria-label="会议纪要语言">
             <option value="bilingual" selected>中英双语纪要</option>
@@ -216,14 +233,14 @@
         </div>
 
         <p class="help-text minutes-status" id="minutesStatusHint">
-          开会时自动记录全部发言（刷新不丢失），会后点「生成总结与待办」即可直接修改、转发或保存。
+          点上方「已记 X 句」可查看并修改原记录，修改后再点「✨ 生成总结与待办」。
         </p>
 
         <textarea
           id="minutesEditor"
           class="minutes-editor"
           rows="10"
-          placeholder="点击上方「✨ 生成总结与待办」后，会议核心总结、决议事项与待办清单会出现在这里，你可以直接在手机上修改文字后一键转发到微信群或保存文件。"
+          placeholder="点击上方「✨ 生成总结与待办」后，会议核心总结、决议事项与待办清单会出现在这里，你可以直接在手机上修改文字后一键复制到微信群或保存文件。"
         ></textarea>
 
         <div class="minutes-actions">
@@ -240,11 +257,6 @@
             🗒 复制原记录
           </button>
         </div>
-
-        <details class="raw-transcript-details" id="rawTranscriptDetails">
-          <summary id="rawTranscriptSummary">👁 查看完整会议原记录（0 句）</summary>
-          <pre class="raw-transcript-box" id="rawTranscriptPreview">暂无记录（开会发言后会自动出现在这里）</pre>
-        </details>
       </section>
 
       <!-- Collapsible Small-Group Context & Room PIN Settings -->
@@ -322,6 +334,6 @@
   <!-- Floating Bottom Toast Feedback (always visible even when scrolled down) -->
   <div class="host-toast" id="hostToast" role="status" aria-live="polite"></div>
 
-  <script type="module" src="/static/host.js?v=11"></script>
+  <script type="module" src="/static/host.js?v=12"></script>
 </body>
 </html>

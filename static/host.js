@@ -1,8 +1,8 @@
 import { Pcm24kPlayer } from "/static/audio-player.js?v=7";
 import { QwenWebRtcClient } from "/static/qwen-webrtc.js?v=5";
 
-const PREFS_KEY = "sermon_mobile_host_prefs_v2";
-const PREV_PREFS_KEY = "sermon_mobile_host_prefs_v1";
+const PREFS_KEY = "sermon_mobile_host_prefs_v3";
+const PREV_PREFS_KEY = "sermon_mobile_host_prefs_v2";
 const MEETING_STORAGE_KEY = "sermon_mobile_host_meeting_v1";
 const FALLBACK_BIBLE_VERSIONS = [
   { id: "NIV", label: "NIV · New International Version" },
@@ -73,7 +73,8 @@ const el = {
   copyRawTranscriptBtn: document.getElementById("copyRawTranscriptBtn"),
   rawTranscriptDetails: document.getElementById("rawTranscriptDetails"),
   rawTranscriptSummary: document.getElementById("rawTranscriptSummary"),
-  rawTranscriptPreview: document.getElementById("rawTranscriptPreview"),
+  rawTranscriptEditor: document.getElementById("rawTranscriptEditor"),
+  syncRawTranscriptBtn: document.getElementById("syncRawTranscriptBtn"),
   hostToast: document.getElementById("hostToast"),
 
   moreSettingsSummary: document.getElementById("moreSettingsSummary"),
@@ -100,7 +101,7 @@ const state = {
   isLocal: false,
   config: null,
   direction: "zh-en",
-  sceneMode: "sermon",
+  sceneMode: "meeting",
   running: false,
   paused: false,
   ws: null,
@@ -126,6 +127,7 @@ const state = {
   // Full chronological meeting record for Deacon Board summary & action items (never truncated at 40)
   meetingTurns: new Map(),
   meetingTurnOrder: [],
+  rawTranscriptEdited: false,
   meetingSaveTimer: null,
 };
 
@@ -139,11 +141,14 @@ function loadPrefs() {
   try {
     const raw = localStorage.getItem(PREFS_KEY);
     if (raw) return JSON.parse(raw);
-    const prevRaw = localStorage.getItem(PREV_PREFS_KEY);
+    const prevRaw =
+      localStorage.getItem(PREV_PREFS_KEY) ||
+      localStorage.getItem("sermon_mobile_host_prefs_v1");
     if (prevRaw) {
       const prev = JSON.parse(prevRaw);
-      // Migrate preferences while letting the new Qwen3.8 default model take effect
+      // Migrate preferences while applying new defaults: 执事会/会议 + Qwen3.8
       delete prev.model;
+      delete prev.sceneMode;
       return prev;
     }
     return {};
@@ -420,7 +425,7 @@ function defaultMeetingTitle() {
   return `${todayIsoDate()} 教会执事会会议纪要`;
 }
 
-function showToast(message, isError = false, durationMs = 3200) {
+function showToast(message, isError = false, durationMs = 2200) {
   if (!el.hostToast || !message) return;
   clearTimeout(state.toastTimer);
   el.hostToast.textContent = message;
@@ -431,7 +436,7 @@ function showToast(message, isError = false, durationMs = 3200) {
   }, durationMs);
 }
 
-function flashButtonDone(btn, doneLabel, durationMs = 2200) {
+function flashButtonDone(btn, doneLabel, durationMs = 1800) {
   if (!btn) return;
   if (!btn.dataset.origLabel) {
     btn.dataset.origLabel = btn.textContent;
@@ -447,17 +452,22 @@ function flashButtonDone(btn, doneLabel, durationMs = 2200) {
 
 function updateTranscriptBadge() {
   const n = state.meetingTurnOrder.length;
+  const editTag = state.rawTranscriptEdited ? "（已手动修改）" : "";
   if (el.transcriptCountBadge) {
-    el.transcriptCountBadge.textContent = `已记 ${n} 句`;
+    el.transcriptCountBadge.textContent = `已记 ${n} 句 · 查看/修改 ▾`;
   }
   if (el.rawTranscriptSummary) {
-    el.rawTranscriptSummary.textContent = `👁 查看完整会议原记录（${n} 句）`;
+    el.rawTranscriptSummary.textContent = `✏️ 查看 / 修改会议原记录（${n} 句${editTag} · 可先改字再让 AI 总结）`;
   }
-  if (el.rawTranscriptPreview) {
-    const raw = buildFormattedRawTranscript();
-    el.rawTranscriptPreview.textContent =
-      raw || "暂无记录（开会发言后会自动出现在这里）";
+  if (el.rawTranscriptEditor && !state.rawTranscriptEdited) {
+    el.rawTranscriptEditor.value = buildFormattedRawTranscript();
   }
+}
+
+function getActiveRawTranscript() {
+  const editorVal = (el.rawTranscriptEditor?.value || "").trim();
+  if (editorVal) return editorVal;
+  return buildFormattedRawTranscript();
 }
 
 function scheduleSaveMeetingDraft() {
@@ -481,6 +491,8 @@ function saveMeetingDraftNow() {
         title: el.meetingTitleInput?.value || "",
         language: el.minutesLangSelect?.value || "bilingual",
         minutes: el.minutesEditor?.value || "",
+        rawTranscriptEdited: state.rawTranscriptEdited,
+        editedRawTranscript: state.rawTranscriptEdited ? el.rawTranscriptEditor?.value || "" : "",
         turns,
       })
     );
@@ -522,6 +534,10 @@ function loadMeetingDraft() {
         state.meetingTurnOrder.push(item.key);
       }
     }
+    state.rawTranscriptEdited = Boolean(saved.rawTranscriptEdited && saved.editedRawTranscript);
+    if (el.rawTranscriptEditor && state.rawTranscriptEdited) {
+      el.rawTranscriptEditor.value = saved.editedRawTranscript;
+    }
     updateTranscriptBadge();
   } catch {
     if (el.meetingTitleInput && !el.meetingTitleInput.value) {
@@ -546,8 +562,8 @@ function recordMeetingTurn(turnId, field, text, append = false) {
   } else {
     rec[field] = clean;
   }
-  if (el.rawTranscriptDetails?.open && el.rawTranscriptPreview) {
-    el.rawTranscriptPreview.textContent = buildFormattedRawTranscript() || "暂无记录";
+  if (el.rawTranscriptEditor && !state.rawTranscriptEdited) {
+    el.rawTranscriptEditor.value = buildFormattedRawTranscript();
   }
   scheduleSaveMeetingDraft();
 }
@@ -571,9 +587,9 @@ function buildFormattedRawTranscript() {
 }
 
 async function handleGenerateMinutes() {
-  const rawTranscript = buildFormattedRawTranscript();
+  const rawTranscript = getActiveRawTranscript();
   if (rawTranscript.length < 10) {
-    showAlert("目前还没有足够的会议发言记录，请先开始会议同传，等大家发言后再点「生成总结与待办」。");
+    showToast("记录内容还太少，请先开会发言或展开原记录框输入内容后再生成", true, 2600);
     return;
   }
 
@@ -583,7 +599,9 @@ async function handleGenerateMinutes() {
     btn.textContent = "⏳ 整理纪要中...";
   }
   if (el.minutesStatusHint) {
-    el.minutesStatusHint.textContent = `正在根据已记录的 ${state.meetingTurnOrder.length} 句发言提炼会议总结与待办事项...`;
+    el.minutesStatusHint.textContent = state.rawTranscriptEdited
+      ? "正在根据你修改后的会议记录提炼总结与待办事项..."
+      : `正在根据已记录的 ${state.meetingTurnOrder.length} 句发言提炼会议总结与待办事项...`;
   }
   showAlert("");
 
@@ -709,22 +727,22 @@ async function shareMinutes() {
 async function copyMinutes() {
   const text = (el.minutesEditor?.value || "").trim();
   if (!text) {
-    showToast("当前纪要为空，请先点击「✨ 生成总结与待办」", true);
+    showToast("当前纪要为空，请先点「✨ 生成总结与待办」", true, 2200);
     return;
   }
   const ok = await copyTextReliable(text, el.minutesEditor);
   if (ok) {
-    flashButtonDone(el.copyMinutesBtn, "✅ 已复制！去微信粘贴");
-    showToast("✅ 纪要已复制到剪贴板！打开微信群长按输入框 → 粘贴即可发送", false, 4000);
+    flashButtonDone(el.copyMinutesBtn, "✅ 已复制");
+    showToast("✅ 已复制！切到微信长按粘贴即可发送", false, 2200);
   } else {
-    showToast("自动复制受限，请长按上方纪要文本框全选复制", true, 4000);
+    showToast("自动复制受限，请长按纪要框全选复制", true, 2500);
   }
 }
 
 function downloadMinutesFile() {
   const text = (el.minutesEditor?.value || "").trim();
   if (!text) {
-    showToast("当前纪要为空，请先点击「✨ 生成总结与待办」", true);
+    showToast("当前纪要为空，请先点「✨ 生成总结与待办」", true, 2200);
     return;
   }
   const safeName = buildSafeMinutesFilename();
@@ -738,47 +756,49 @@ function downloadMinutesFile() {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 2500);
   flashButtonDone(el.downloadMinutesBtn, "✅ 已保存");
-  showToast(`💾 已下载 ${safeName}.txt，请在手机「文件 / 下载」中查看`, false, 4000);
+  showToast(`💾 已保存 ${safeName}.txt`, false, 2200);
 }
 
 async function copyRawTranscript() {
-  const raw = buildFormattedRawTranscript();
+  const raw = getActiveRawTranscript();
   if (!raw) {
-    showToast("目前还没有会议发言原记录（开会发言后会自动记录）", true);
+    showToast("目前还没有会议原记录", true, 2200);
     return;
-  }
-  if (el.rawTranscriptPreview) {
-    el.rawTranscriptPreview.textContent = raw;
   }
   if (el.rawTranscriptDetails) {
     el.rawTranscriptDetails.open = true;
   }
-  const ok = await copyTextReliable(raw);
+  const ok = await copyTextReliable(raw, el.rawTranscriptEditor);
   if (ok) {
-    flashButtonDone(el.copyRawTranscriptBtn, "✅ 已复制原记录");
-    showToast(`✅ 已复制全部 ${state.meetingTurnOrder.length} 句原记录到剪贴板（下方已同步展开，也可粘贴到微信/备忘录）`, false, 4200);
+    flashButtonDone(el.copyRawTranscriptBtn, "✅ 已复制");
+    showToast("✅ 会议原记录已复制到剪贴板", false, 2200);
   } else {
-    showToast("下方已展开全部原始记录，可长按文字复制", false, 4000);
+    showToast("已展开原记录框，可长按全选复制", false, 2400);
   }
 }
 
 function resetMeetingLog() {
   if (
-    (state.meetingTurnOrder.length > 0 || (el.minutesEditor?.value || "").trim()) &&
+    (state.meetingTurnOrder.length > 0 ||
+      (el.minutesEditor?.value || "").trim() ||
+      (el.rawTranscriptEditor?.value || "").trim()) &&
     !window.confirm("确定清空本次已记录的会议发言和纪要草稿，开始一场新会议吗？")
   ) {
     return;
   }
   state.meetingTurns.clear();
   state.meetingTurnOrder = [];
+  state.rawTranscriptEdited = false;
   clearCaptions();
   if (el.meetingTitleInput) el.meetingTitleInput.value = defaultMeetingTitle();
   if (el.minutesEditor) el.minutesEditor.value = "";
+  if (el.rawTranscriptEditor) el.rawTranscriptEditor.value = "";
   if (el.minutesStatusHint) {
     el.minutesStatusHint.textContent = "已清空，准备好记录新会议。";
   }
   updateTranscriptBadge();
   saveMeetingDraftNow();
+  showToast("已清空本次会议记录", false, 2000);
 }
 
 async function startMicCapture() {
@@ -1413,6 +1433,30 @@ async function init() {
   el.minutesEditor?.addEventListener("input", scheduleSaveMeetingDraft);
   el.meetingTitleInput?.addEventListener("input", scheduleSaveMeetingDraft);
   el.minutesLangSelect?.addEventListener("change", saveMeetingDraftNow);
+  el.transcriptCountBadge?.addEventListener("click", () => {
+    if (!el.rawTranscriptDetails) return;
+    el.rawTranscriptDetails.open = !el.rawTranscriptDetails.open;
+    if (el.rawTranscriptDetails.open) {
+      if (!state.rawTranscriptEdited && el.rawTranscriptEditor) {
+        el.rawTranscriptEditor.value = buildFormattedRawTranscript();
+      }
+      el.rawTranscriptDetails.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  });
+  el.rawTranscriptEditor?.addEventListener("input", () => {
+    state.rawTranscriptEdited = true;
+    updateTranscriptBadge();
+    scheduleSaveMeetingDraft();
+  });
+  el.syncRawTranscriptBtn?.addEventListener("click", () => {
+    state.rawTranscriptEdited = false;
+    if (el.rawTranscriptEditor) {
+      el.rawTranscriptEditor.value = buildFormattedRawTranscript();
+    }
+    updateTranscriptBadge();
+    saveMeetingDraftNow();
+    showToast("已恢复为自动记录的完整原话", false, 2000);
+  });
   loadMeetingDraft();
 
   el.monitorAudioToggle.addEventListener("change", async () => {
