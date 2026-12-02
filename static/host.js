@@ -222,12 +222,9 @@ function updateSceneHint() {
   const isQwen = String(el.modelSelect?.value || "").startsWith("qwen");
   if (el.sceneHint) {
     if (isMeeting) {
-      const hasRtc = Boolean(state.config?.has_env_workspace_id);
       el.sceneHint.textContent = isQwen
-        ? hasRtc
-          ? "执事会/会议（Qwen3.8 WebRTC 低延迟直连）：已关闭圣经弹窗与神学词表，会后可一键生成中英纪要与待办。"
-          : "执事会/会议（Qwen3.8 流畅模式）：已关闭圣经弹窗与神学词表（若在 Render 填入 DASHSCOPE_WORKSPACE_ID 可自动启用 WebRTC 极速防卡顿）。"
-        : "执事会/会议（Gemini 3.5）：口语会议模式，美方偶尔说英文时自动静音不复述，会后可一键生成中英纪要与待办。";
+        ? "执事会/会议（Qwen3.8 服务端直推）：本机静音收音、听众端清晰播报，已关闭圣经弹窗，会后可一键生成中文总结与英文版。"
+        : "执事会/会议（Gemini 3.5）：口语会议模式，美方偶尔说英文时自动静音不复述，会后可一键生成中文总结与英文版。";
     } else {
       el.sceneHint.textContent =
         "单人讲道：锁定主讲员音色，开启自动圣经经文卡片与基督教神学术语词典。";
@@ -1144,20 +1141,10 @@ async function startBroadcast() {
   savePrefs();
   state.sessionGen += 1;
 
-  const isQwen = String(el.modelSelect?.value || "").startsWith("qwen");
-  // Prefer Qwen3.8 WebRTC UDP direct on mobile whenever Workspace ID is configured in Render/.env
-  // (eliminates cross-Pacific TCP jitter & stutter completely; falls back to WebSocket automatically).
-  if (isQwen && state.config?.has_env_workspace_id && typeof RTCPeerConnection !== "undefined") {
-    try {
-      await startQwenWebRtcBroadcast();
-      return;
-    } catch (err) {
-      console.warn("Mobile Qwen WebRTC failed, falling back to WebSocket:", err);
-      await stopBroadcast(false);
-      state.sessionGen += 1;
-    }
-  }
-
+  // Always use server-relayed WebSocket mode on Mobile /host:
+  // iOS Safari/Chrome ignores HTMLAudioElement.volume=0 on WebRTC remote tracks (leaking audio
+  // out of the host phone speaker with VoiceChat popping) and blocks createMediaStreamSource()
+  // tapping of remote WebRTC tracks (starving /listen phones of audio).
   state.activeTransport = "websocket";
 
   if (el.monitorAudioToggle.checked) {
