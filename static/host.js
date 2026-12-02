@@ -892,61 +892,157 @@ function resetMeetingLog() {
   showToast("已清空本次会议记录", false, 2000);
 }
 
-async function startMicCapture() {
-  // Table pickup mode: AGC + noiseSuppression boost voices sitting around a small-group table
-  // while echoCancellation=false preserves natural voice tone (host speaker is muted by default)
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: {
-      channelCount: 1,
-      echoCancellation: false,
-      noiseSuppression: true,
-      autoGainControl: true,
-    },
-    video: false,
-  });
-  state.mediaStream = stream;
-
-  const AudioCtx = window.AudioContext || window.webkitAudioContext;
-  const ctx = new AudioCtx();
-  if (ctx.state === "suspended") {
-    await ctx.resume();
+function handleCapturedPcm(pcmBuffer, rms) {
+  const pct = Math.min(100, Math.round((rms || 0) * 320));
+  el.vuFill.style.width = `${pct}%`;
+  el.vuPct.textContent = `${pct}%`;
+  if (
+    state.running &&
+    !state.paused &&
+    state.ws &&
+    state.ws.readyState === WebSocket.OPEN &&
+    pcmBuffer
+  ) {
+    state.ws.send(pcmBuffer);
   }
-  await ctx.audioWorklet.addModule("/static/audio-capture-worklet.js?v=4");
-  const source = ctx.createMediaStreamSource(stream);
-  const worklet = new AudioWorkletNode(ctx, "pcm-16k-capture", {
-    processorOptions: { targetRate: 16000, chunkMs: 100 },
-  });
-  // Keep worklet clocked reliably on both iOS Safari and Android Chrome
+}
+
+function attachScriptProcessorFallback(ctx, source) {
+  const targetRate = 16000;
+  const chunkSamples = 1600; // 100ms @ 16kHz
+  const ratio = (ctx.sampleRate || 48000) / targetRate;
+  let phase = 0;
+  let outBuf = new Int16Array(chunkSamples);
+  let writeIdx = 0;
+  let sumSq = 0;
+  let rmsCnt = 0;
+
+  const proc = ctx.createScriptProcessor(4096, 1, 1);
+  proc.onaudioprocess = (ev) => {
+    const input = ev.inputBuffer.getChannelData(0);
+    const len = input.length;
+    for (let i = 0; i < len; i++) {
+      sumSq += input[i] * input[i];
+      rmsCnt++;
+    }
+    let pos = phase;
+    while (pos < len) {
+      const start = Math.floor(pos);
+      const end = Math.min(len, Math.ceil(pos + ratio));
+      let acc = 0;
+      let cnt = 0;
+      for (let k = Math.max(0, start); k < end; k++) {
+        acc += input[k];
+        cnt++;
+      }
+      const s = cnt > 0 ? acc / cnt : input[Math.min(len - 1, Math.max(0, start))];
+      const clamped = Math.max(-1, Math.min(1, s));
+      outBuf[writeIdx++] = clamped < 0 ? Math.round(clamped * 32768) : Math.round(clamped * 32767);
+      if (writeIdx >= chunkSamples) {
+        const rms = rmsCnt > 0 ? Math.sqrt(sumSq / rmsCnt) : 0;
+        handleCapturedPcm(outBuf.buffer, rms);
+        outBuf = new Int16Array(chunkSamples);
+        writeIdx = 0;
+        sumSq = 0;
+        rmsCnt = 0;
+      }
+      pos += ratio;
+    }
+    phase = pos - len;
+  };
   const silentGain = ctx.createGain();
   silentGain.gain.value = 0;
-  source.connect(worklet);
-  worklet.connect(silentGain);
+  source.connect(proc);
+  proc.connect(silentGain);
   silentGain.connect(ctx.destination);
+  return proc;
+}
 
-  worklet.port.onmessage = (event) => {
-    const { pcm, rms } = event.data || {};
-    const pct = Math.min(100, Math.round((rms || 0) * 320));
-    el.vuFill.style.width = `${pct}%`;
-    el.vuPct.textContent = `${pct}%`;
-    if (
-      state.running &&
-      !state.paused &&
-      state.ws &&
-      state.ws.readyState === WebSocket.OPEN &&
-      pcm
-    ) {
-      state.ws.send(pcm);
+async function startMicCapture() {
+  if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
+    throw new Error("当前浏览器环境不支持麦克风 API（请确认网址是 https:// 开头，且用 Safari 或 Chrome 打开）");
+  }
+
+  // Create AudioContext SYNCHRONOUSLY inside user tap before any await (critical for iOS Safari/Chrome!)
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  const ctx = new AudioCtx();
+  const resumePromise = ctx.state === "suspended" ? ctx.resume().catch(() => {}) : null;
+
+  await stopMicCapture();
+
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        channelCount: 1,
+        echoCancellation: false,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+      video: false,
+    });
+  } catch (firstErr) {
+    // Fallback to plain `{ audio: true }` on phones that reject custom audio constraints
+    if (firstErr && firstErr.name === "NotAllowedError") {
+      await ctx.close().catch(() => {});
+      throw new Error("麦克风权限被拒绝，请在浏览器地址栏或手机设置中允许本网站使用麦克风");
     }
-  };
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    } catch (secondErr) {
+      await ctx.close().catch(() => {});
+      throw secondErr;
+    }
+  }
+  state.mediaStream = stream;
+
+  if (resumePromise) {
+    await resumePromise;
+  }
+  if (ctx.state === "suspended") {
+    await ctx.resume().catch(() => {});
+  }
+
+  const source = ctx.createMediaStreamSource(stream);
+  let node = null;
+  if (ctx.audioWorklet && typeof ctx.audioWorklet.addModule === "function") {
+    try {
+      await ctx.audioWorklet.addModule("/static/audio-capture-worklet.js?v=4");
+      const worklet = new AudioWorkletNode(ctx, "pcm-16k-capture", {
+        processorOptions: { targetRate: 16000, chunkMs: 100 },
+      });
+      const silentGain = ctx.createGain();
+      silentGain.gain.value = 0;
+      source.connect(worklet);
+      worklet.connect(silentGain);
+      silentGain.connect(ctx.destination);
+      worklet.port.onmessage = (event) => {
+        const { pcm, rms } = event.data || {};
+        handleCapturedPcm(pcm, rms);
+      };
+      node = worklet;
+    } catch (workletErr) {
+      console.warn("AudioWorklet unavailable on mobile browser, using ScriptProcessor fallback:", workletErr);
+    }
+  }
+
+  if (!node) {
+    node = attachScriptProcessorFallback(ctx, source);
+  }
 
   state.captureCtx = ctx;
-  state.workletNode = worklet;
+  state.workletNode = node;
 }
 
 async function stopMicCapture() {
   if (state.workletNode) {
-    state.workletNode.port.onmessage = null;
-    state.workletNode.disconnect();
+    try {
+      if (state.workletNode.port) state.workletNode.port.onmessage = null;
+      if ("onaudioprocess" in state.workletNode) state.workletNode.onaudioprocess = null;
+      state.workletNode.disconnect();
+    } catch {
+      // Ignore
+    }
     state.workletNode = null;
   }
   if (state.mediaStream) {
@@ -1155,7 +1251,10 @@ async function startBroadcast() {
   try {
     await startMicCapture();
   } catch (err) {
-    showAlert(`无法启动手机麦克风（请确认页面使用 HTTPS 并允许麦克风权限）：${err.message}`);
+    const detail = err?.message || String(err || "未知错误");
+    const errText = `无法启动手机麦克风：${detail}`;
+    showAlert(errText);
+    showToast(errText, true, 4000);
     await stopMicCapture();
     return;
   }
