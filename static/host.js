@@ -24,6 +24,9 @@ const el = {
   alertBanner: document.getElementById("alertBanner"),
   dirZhEnBtn: document.getElementById("dirZhEnBtn"),
   dirEnZhBtn: document.getElementById("dirEnZhBtn"),
+  sceneSermonBtn: document.getElementById("sceneSermonBtn"),
+  sceneMeetingBtn: document.getElementById("sceneMeetingBtn"),
+  sceneHint: document.getElementById("sceneHint"),
   modelSelect: document.getElementById("modelSelect"),
 
   statusText: document.getElementById("statusText"),
@@ -53,6 +56,10 @@ const el = {
   hostScriptureText: document.getElementById("hostScriptureText"),
   dismissHostScriptureBtn: document.getElementById("dismissHostScriptureBtn"),
 
+  moreSettingsSummary: document.getElementById("moreSettingsSummary"),
+  bibleVersionField: document.getElementById("bibleVersionField"),
+  scripturePassageField: document.getElementById("scripturePassageField"),
+  contextLabel: document.getElementById("contextLabel"),
   bibleVersionSelect: document.getElementById("bibleVersionSelect"),
   scripturePassageInput: document.getElementById("scripturePassageInput"),
   contextInput: document.getElementById("contextInput"),
@@ -73,6 +80,7 @@ const state = {
   isLocal: false,
   config: null,
   direction: "zh-en",
+  sceneMode: "sermon",
   running: false,
   paused: false,
   ws: null,
@@ -112,6 +120,7 @@ function savePrefs() {
       PREFS_KEY,
       JSON.stringify({
         direction: state.direction,
+        sceneMode: state.sceneMode,
         model: el.modelSelect.value,
         bibleVersion: el.bibleVersionSelect?.value || "ESV",
         scripturePassage: el.scripturePassageInput?.value || "",
@@ -157,6 +166,55 @@ function setDirection(dir) {
   el.dirZhEnBtn.classList.toggle("active", state.direction === "zh-en");
   el.dirEnZhBtn.classList.toggle("active", state.direction === "en-zh");
   savePrefs();
+}
+
+function updateSceneHint() {
+  const isMeeting = state.sceneMode === "meeting";
+  const isQwen = String(el.modelSelect?.value || "").startsWith("qwen");
+  if (el.sceneHint) {
+    if (isMeeting) {
+      el.sceneHint.textContent = isQwen
+        ? "多人会议（Qwen3.8）：自动跟随不同发言人变声 + 多人断句，关闭圣经卡片与神学词表（英文发言不反向翻中文）。"
+        : "多人会议（Gemini 3.5）：口语会议模式，美方偶尔说英文时自动静音不复述，关闭圣经卡片（固定单一译员音色）。";
+    } else {
+      el.sceneHint.textContent =
+        "单人讲道：锁定主讲员音色，开启自动圣经经文卡片与基督教神学术语词典。";
+    }
+  }
+  if (el.startBtn && !state.running) {
+    el.startBtn.textContent = isMeeting ? "🎙 开始多人会议同传" : "🎙 开始小组同声传译";
+  }
+  if (el.bibleVersionField) el.bibleVersionField.classList.toggle("hidden", isMeeting);
+  if (el.scripturePassageField) el.scripturePassageField.classList.toggle("hidden", isMeeting);
+  if (el.moreSettingsSummary) {
+    el.moreSettingsSummary.textContent = isMeeting
+      ? "会议背景术语 & 听众口令（可选）"
+      : "圣经译本、经文预载 & 听众口令（可选）";
+  }
+  if (el.contextLabel) {
+    el.contextLabel.textContent = isMeeting
+      ? "本次会议主题、人名与专有术语（开播前填写生效）"
+      : "本次聚会经文、主题与术语（开播前填写生效）";
+  }
+  if (el.contextInput) {
+    el.contextInput.placeholder = isMeeting
+      ? "例：产品季度复盘；项目名=Alpha；人名与简称（每行可写 原词=英文）"
+      : "例：罗马书 8 章；称义=justification；圣灵=the Holy Spirit";
+  }
+}
+
+function setSceneMode(mode, persist = true) {
+  if (state.running) return;
+  state.sceneMode = mode === "meeting" ? "meeting" : "sermon";
+  el.sceneSermonBtn?.classList.toggle("active", state.sceneMode === "sermon");
+  el.sceneMeetingBtn?.classList.toggle("active", state.sceneMode === "meeting");
+  if (state.sceneMode === "meeting") {
+    renderHostScriptureCard(null);
+  }
+  updateSceneHint();
+  if (persist) {
+    savePrefs();
+  }
 }
 
 function updateListenerCount(count) {
@@ -228,6 +286,11 @@ function setUiState(mode, subtitle) {
     el.liveActions.classList.add("hidden");
     el.modelSelect.disabled = false;
   }
+  const locked = mode === "live" || mode === "connecting" || mode === "paused";
+  el.dirZhEnBtn.disabled = locked;
+  el.dirEnZhBtn.disabled = locked;
+  if (el.sceneSermonBtn) el.sceneSermonBtn.disabled = locked;
+  if (el.sceneMeetingBtn) el.sceneMeetingBtn.disabled = locked;
   if (subtitle) {
     el.statusSubtitle.textContent = subtitle;
   }
@@ -407,19 +470,22 @@ async function startBroadcast() {
 
   ws.onopen = () => {
     const dirSpec = (state.config?.directions || []).find((d) => d.id === state.direction);
+    const isMeeting = state.sceneMode === "meeting";
     ws.send(
       JSON.stringify({
         type: "start",
         model: el.modelSelect.value,
         direction: state.direction,
-        glossary: dirSpec?.default_glossary || "",
-        rules: dirSpec?.default_rules || "",
+        scene_mode: state.sceneMode,
+        glossary: isMeeting ? "" : dirSpec?.default_glossary || "",
+        rules: isMeeting ? dirSpec?.meeting_rules || "" : dirSpec?.default_rules || "",
         sermon_context: el.contextInput.value,
         bible_version: el.bibleVersionSelect?.value || "ESV",
-        scripture_passage: el.scripturePassageInput?.value || "",
-        scripture_auto_detect: true,
-        qwen_voice_mode: "clone_once",
-        qwen_vad_mode: "sermon_fast",
+        scripture_passage: isMeeting ? "" : el.scripturePassageInput?.value || "",
+        scripture_auto_detect: !isMeeting,
+        echo_target_language: false,
+        qwen_voice_mode: isMeeting ? "clone_always" : "clone_once",
+        qwen_vad_mode: isMeeting ? "speaker_fast" : "sermon_fast",
         save_transcript: true,
         mute_soundbooth_audio: !el.monitorAudioToggle.checked,
       })
@@ -630,6 +696,7 @@ async function loadAuthorizedWorkspace() {
     prefs.model && validIds.has(prefs.model) ? prefs.model : smartDefault;
 
   setDirection(prefs.direction || cfg.default_direction || "zh-en");
+  setSceneMode(prefs.sceneMode || "sermon", false);
   if (el.bibleVersionSelect) {
     const versions =
       Array.isArray(cfg.bible_versions) && cfg.bible_versions.length > 0
@@ -661,7 +728,12 @@ async function init() {
   // Bind events
   el.dirZhEnBtn.addEventListener("click", () => setDirection("zh-en"));
   el.dirEnZhBtn.addEventListener("click", () => setDirection("en-zh"));
-  el.modelSelect.addEventListener("change", savePrefs);
+  el.sceneSermonBtn?.addEventListener("click", () => setSceneMode("sermon"));
+  el.sceneMeetingBtn?.addEventListener("click", () => setSceneMode("meeting"));
+  el.modelSelect.addEventListener("change", () => {
+    updateSceneHint();
+    savePrefs();
+  });
   el.contextInput.addEventListener("change", savePrefs);
   if (el.bibleVersionSelect) {
     el.bibleVersionSelect.addEventListener("change", savePrefs);

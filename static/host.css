@@ -282,6 +282,18 @@ body {
   font-size: 0.86rem;
 }
 
+.scene-hint {
+  margin: 0.55rem 0 0;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.seg-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 /* Primary Control Card */
 .metrics-bar {
   display: grid;

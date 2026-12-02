@@ -11,7 +11,7 @@
   <link rel="manifest" href="/static/host-manifest.json" />
   <link rel="apple-touch-icon" href="/static/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
-  <link rel="stylesheet" href="/static/host.css?v=2" />
+  <link rel="stylesheet" href="/static/host.css?v=3" />
 </head>
 <body>
   <div class="host-shell">
@@ -65,7 +65,7 @@
       <!-- Alert Banner -->
       <div class="alert-banner hidden" id="alertBanner" role="alert"></div>
 
-      <!-- Direction & Model Quick Switcher -->
+      <!-- Direction, Scene Mode & Model Quick Switcher -->
       <section class="card">
         <div class="seg-group" role="radiogroup" aria-label="翻译方向">
           <button type="button" class="seg-btn active" id="dirZhEnBtn" data-direction="zh-en">
@@ -76,10 +76,22 @@
           </button>
         </div>
 
+        <div class="seg-group" role="radiogroup" aria-label="使用场景">
+          <button type="button" class="seg-btn active" id="sceneSermonBtn" data-scene="sermon">
+            📖 单人讲道
+          </button>
+          <button type="button" class="seg-btn" id="sceneMeetingBtn" data-scene="meeting">
+            👥 多人会议
+          </button>
+        </div>
+
         <div class="compact-row">
           <label for="modelSelect">同传模型</label>
           <select id="modelSelect"></select>
         </div>
+        <p class="scene-hint" id="sceneHint">
+          单人讲道：锁定主讲员音色，开启自动圣经经文卡片与神学术语词典。
+        </p>
       </section>
 
       <!-- Main Broadcast Control Card -->
@@ -175,9 +187,9 @@
       <!-- Collapsible Small-Group Context & Room PIN Settings -->
       <section class="card">
         <details class="more-details">
-          <summary>圣经译本、经文预载 & 听众口令（可选）</summary>
+          <summary id="moreSettingsSummary">圣经译本、经文预载 & 听众口令（可选）</summary>
           <div class="details-body">
-            <div class="field">
+            <div class="field" id="bibleVersionField">
               <label for="bibleVersionSelect">标准英文圣经译本（诵读经文时优先直引）</label>
               <select id="bibleVersionSelect">
                 <option value="NIV">NIV · New International Version</option>
@@ -187,7 +199,7 @@
               </select>
             </div>
 
-            <div class="field">
+            <div class="field" id="scripturePassageField">
               <label for="scripturePassageInput">本次聚会核心英文经文预载（直接粘贴 ESV/NIV 经文，实现 0 延迟逐字对照）</label>
               <textarea
                 id="scripturePassageInput"
@@ -197,7 +209,7 @@
             </div>
 
             <div class="field">
-              <label for="contextInput">本次聚会经文、主题与术语（开播前填写生效）</label>
+              <label for="contextInput" id="contextLabel">本次聚会经文、主题与术语（开播前填写生效）</label>
               <textarea
                 id="contextInput"
                 rows="3"
@@ -244,6 +256,6 @@
     </div>
   </div>
 
-  <script type="module" src="/static/host.js?v=7"></script>
+  <script type="module" src="/static/host.js?v=8"></script>
 </body>
 </html>

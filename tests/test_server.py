@@ -1243,3 +1243,52 @@ def test_onboarding_wizard_keys_and_one_click_updater(tmp_path, monkeypatch):
     r_done = client.post("/api/system/update")
     assert r_done.status_code == 200
     assert r_done.json()["status"] == "updated"
+
+
+def test_mobile_host_scene_mode_sermon_vs_meeting():
+    client = TestClient(server.app)
+
+    # 1. /host page exposes Sermon vs Multi-Speaker Meeting switcher
+    res_host = client.get("/host")
+    assert res_host.status_code == 200
+    assert 'id="sceneSermonBtn"' in res_host.text
+    assert 'id="sceneMeetingBtn"' in res_host.text
+
+    # 2. /api/config exposes meeting_rules for both directions
+    cfg = client.get("/api/config").json()
+    dirs = {d["id"]: d for d in cfg["directions"]}
+    assert "multi-speaker group meeting" in dirs["zh-en"]["meeting_rules"]
+    assert "multi-speaker group meeting" in dirs["en-zh"]["meeting_rules"]
+
+    # 3. build_system_instruction omits Bible phrasing in meeting mode, keeps it in sermon mode
+    si_meeting = server.build_system_instruction(
+        "gemini-3.5-live-translate-preview",
+        sermon_context="Q4 review; Alpha=Project Alpha",
+        direction="zh-en",
+        bible_version="NIV",
+        scripture_passage="John 3:16 For God so loved the world",
+        scene_mode="meeting",
+    )
+    assert "multi-speaker group meeting" in si_meeting
+    assert "Today's meeting agenda" in si_meeting
+    assert "New International Version" not in si_meeting
+    assert "For God so loved the world" not in si_meeting
+
+    si_sermon = server.build_system_instruction(
+        "gemini-3.5-live-translate-preview",
+        direction="zh-en",
+        bible_version="NIV",
+        scene_mode="sermon",
+    )
+    assert "New International Version" in si_sermon
+
+    # 4. Qwen session update for meeting mode uses clone_always + speaker_detection
+    upd = server.build_qwen_session_update(
+        direction="zh-en",
+        voice_mode="clone_always",
+        vad_mode="speaker_fast",
+        phrases={"项目A": "Project A"},
+    )
+    assert upd["session"]["enable_voice_clone"] is True
+    assert upd["session"]["voice_clone_options"] == {"frequency": "always"}
+    assert upd["session"]["audio"]["input"]["turn_detection"]["type"] == "speaker_detection"

@@ -108,6 +108,26 @@ Do not invent or complete words lost due to noise. If speech is unclear, omit th
 
 Keep the interpretation concise and suitable for live listening."""
 
+DEFAULT_MEETING_RULES_ZH_EN = """You are a professional simultaneous interpreter for a multi-speaker group meeting.
+
+Translate spoken Mandarin Chinese from any participant into natural, clear, conversational American English.
+
+Remove non-meaningful filler words, repeated syllables, and false starts while preserving names, numbers, decisions, and speaker intent.
+
+Do not invent or complete words lost due to distant microphones or cross-talk. If speech is unclear, omit the uncertain fragment rather than guessing.
+
+Keep the interpretation concise and natural for live headphone listening."""
+
+DEFAULT_MEETING_RULES_EN_ZH = """You are a professional simultaneous interpreter for a multi-speaker group meeting.
+
+Translate spoken English from any participant into natural, clear, conversational Simplified Mandarin Chinese.
+
+Remove non-meaningful filler words, repeated syllables, and false starts while preserving names, numbers, decisions, and speaker intent.
+
+Do not invent or complete words lost due to distant microphones or cross-talk. If speech is unclear, omit the uncertain fragment rather than guessing.
+
+Keep the interpretation concise and natural for live headphone listening."""
+
 DEFAULT_SERMON_GLOSSARY_ZH_EN = """称义=justification
 成圣=sanctification
 救恩=salvation
@@ -201,11 +221,17 @@ DIRECTIONS: dict[str, dict[str, Any]] = {
             "圣灵=the Holy Spirit"
         ),
         "default_rules": DEFAULT_SERMON_RULES_ZH_EN,
+        "meeting_rules": DEFAULT_MEETING_RULES_ZH_EN,
         "default_glossary": DEFAULT_SERMON_GLOSSARY_ZH_EN,
         "accent_guidance": (
             "The speaker may speak Mandarin Chinese with regional accents or imperfect pronunciation. "
             "Use the sermon context to recognize intended theological terms and scripture references accurately, "
             "but never fabricate words when audio is unintelligible."
+        ),
+        "meeting_accent_guidance": (
+            "Multiple participants may speak Mandarin Chinese at different distances from the table microphone "
+            "with regional accents. Use the meeting context to recognize names and terms accurately, "
+            "and never fabricate words when audio is unintelligible."
         ),
         "live_agent_guardrail": (
             "CRITICAL INTERPRETATION MODE: Every single spoken Mandarin utterance you hear is "
@@ -236,11 +262,17 @@ DIRECTIONS: dict[str, dict[str, Any]] = {
             "the Holy Spirit=圣灵"
         ),
         "default_rules": DEFAULT_SERMON_RULES_EN_ZH,
+        "meeting_rules": DEFAULT_MEETING_RULES_EN_ZH,
         "default_glossary": DEFAULT_SERMON_GLOSSARY_EN_ZH,
         "accent_guidance": (
             "The speaker may speak English with regional accents, rapid pacing, or imperfect audio clarity. "
             "Use the sermon context to recognize intended theological terms and scripture references accurately, "
             "but never fabricate words when audio is unintelligible."
+        ),
+        "meeting_accent_guidance": (
+            "Multiple participants may speak English at different distances from the table microphone "
+            "with regional accents. Use the meeting context to recognize names and terms accurately, "
+            "and never fabricate words when audio is unintelligible."
         ),
         "live_agent_guardrail": (
             "CRITICAL INTERPRETATION MODE: Every single spoken English utterance you hear is "
@@ -666,52 +698,59 @@ def build_system_instruction(
     direction: str = "zh-en",
     bible_version: str = "ESV",
     scripture_passage: str | None = None,
+    scene_mode: str = "sermon",
 ) -> str:
     """Compose the full interpreter system instruction for Gemini Live models."""
     dir_spec = get_direction_spec(direction)
-    rules = (custom_rules or dir_spec["default_rules"]).strip()
-    sections = [rules, dir_spec["accent_guidance"]]
+    is_meeting = str(scene_mode or "").strip().lower() == "meeting"
+    default_rules = dir_spec["meeting_rules"] if is_meeting else dir_spec["default_rules"]
+    rules = (custom_rules or default_rules).strip()
+    accent = dir_spec["meeting_accent_guidance"] if is_meeting else dir_spec["accent_guidance"]
+    sections = [rules, accent]
 
-    ver_id = (bible_version or "ESV").strip().upper()
-    ver_spec = BIBLE_VERSION_MAP.get(ver_id, BIBLE_VERSION_MAP["ESV"])
-    # Keep scripture guidance concise & strictly framed as translation phrasing preference
-    # (Gemini 3.5 Live Translate degrades into repetition loops if given heavy "DO NOT translate" overrides)
-    if direction == "zh-en":
-        sections.append(
-            f"When translating Bible quotations, prefer the established wording of the "
-            f"{ver_spec['full_name']} ({ver_spec['id']})."
-        )
-    else:
-        sections.append(
-            "When translating Bible quotations, prefer the established wording of the "
-            "Chinese Union Version (和合本)."
-        )
-
-    passage_clean = (scripture_passage or "").strip()
-    if passage_clean:
-        # Strip bracketed verse tags like [John 3:16] to avoid confusing live audio translation formatting
-        clean_lines = [
-            re.sub(r"^\[\s*[^\]]+?\s*\]\s*", "", ln.strip())
-            for ln in passage_clean.splitlines()
-            if ln.strip()
-        ]
-        compact_passage = " ".join(clean_lines)[:900]
-        if compact_passage:
-            ref_label = "和合本 / CUV" if direction == "en-zh" else ver_spec["id"]
+    if not is_meeting:
+        ver_id = (bible_version or "ESV").strip().upper()
+        ver_spec = BIBLE_VERSION_MAP.get(ver_id, BIBLE_VERSION_MAP["ESV"])
+        # Keep scripture guidance concise & strictly framed as translation phrasing preference
+        # (Gemini 3.5 Live Translate degrades into repetition loops if given heavy "DO NOT translate" overrides)
+        if direction == "zh-en":
             sections.append(
-                f"Reference wording for today's Bible passages ({ref_label}):\n"
-                f"{compact_passage}"
+                f"When translating Bible quotations, prefer the established wording of the "
+                f"{ver_spec['full_name']} ({ver_spec['id']})."
             )
+        else:
+            sections.append(
+                "When translating Bible quotations, prefer the established wording of the "
+                "Chinese Union Version (和合本)."
+            )
+
+        passage_clean = (scripture_passage or "").strip()
+        if passage_clean:
+            # Strip bracketed verse tags like [John 3:16] to avoid confusing live audio translation formatting
+            clean_lines = [
+                re.sub(r"^\[\s*[^\]]+?\s*\]\s*", "", ln.strip())
+                for ln in passage_clean.splitlines()
+                if ln.strip()
+            ]
+            compact_passage = " ".join(clean_lines)[:900]
+            if compact_passage:
+                ref_label = "和合本 / CUV" if direction == "en-zh" else ver_spec["id"]
+                sections.append(
+                    f"Reference wording for today's Bible passages ({ref_label}):\n"
+                    f"{compact_passage}"
+                )
 
     if MODELS.get(model_id, {}).get("mode") == "live_agent":
         sections.append(dir_spec["live_agent_guardrail"])
 
     context_clean = (sermon_context or "").strip()
     if context_clean:
-        sections.append(
-            "Today's sermon context, Bible passages, and preferred terminology:\n"
-            f"{context_clean}"
+        ctx_header = (
+            "Today's meeting agenda, participants, and preferred terminology:\n"
+            if is_meeting
+            else "Today's sermon context, Bible passages, and preferred terminology:\n"
         )
+        sections.append(f"{ctx_header}{context_clean}")
 
     return "\n\n".join(sections)
 
@@ -2722,9 +2761,18 @@ async def ws_translate(websocket: WebSocket) -> None:
                     direction = "zh-en"
 
                 save_transcript = bool(payload.get("save_transcript", True))
+                scene_mode = (
+                    "meeting"
+                    if str(payload.get("scene_mode") or "").strip().lower() == "meeting"
+                    else "sermon"
+                )
                 bible_version = (payload.get("bible_version") or "ESV").strip().upper()
-                scripture_passage = payload.get("scripture_passage") or ""
-                scripture_auto_detect = bool(payload.get("scripture_auto_detect", True))
+                scripture_passage = "" if scene_mode == "meeting" else (payload.get("scripture_passage") or "")
+                scripture_auto_detect = (
+                    False
+                    if scene_mode == "meeting"
+                    else bool(payload.get("scripture_auto_detect", True))
+                )
                 hub.configure_scripture(
                     bible_version=bible_version,
                     scripture_passage=scripture_passage,
@@ -2825,6 +2873,7 @@ async def ws_translate(websocket: WebSocket) -> None:
                         direction=direction,
                         bible_version=bible_version,
                         scripture_passage=scripture_passage,
+                        scene_mode=scene_mode,
                     )
 
                     await hub.start_session(
