@@ -573,7 +573,7 @@ def build_qwen_session_update(
         turn_detection = {
             "type": "speaker_detection",
             "threshold": 0.25,
-            "silence_duration_ms": 600,
+            "silence_duration_ms": 750,
             "create_response": True,
             "interrupt_response": False,
         }
@@ -1025,7 +1025,7 @@ class BroadcastHub:
 
     async def register_listener(self, ws: WebSocket) -> asyncio.Queue[tuple[str, Any]]:
         """Register a congregation mobile listener and notify everyone of the new count."""
-        q: asyncio.Queue[tuple[str, Any]] = asyncio.Queue(maxsize=48)
+        q: asyncio.Queue[tuple[str, Any]] = asyncio.Queue(maxsize=256)
         self._listeners[ws] = q
         await self._broadcast_listener_count()
         return q
@@ -3685,6 +3685,243 @@ async def api_system_update(request: Request) -> JSONResponse:
     )
 
 
+def build_meeting_summary_prompt(
+    transcript: str,
+    *,
+    language: str = "bilingual",
+    meeting_title: str = "",
+    meeting_date: str = "",
+    context: str = "",
+) -> str:
+    """Build a structured, church-deacon-board-ready meeting minutes & action items prompt."""
+    lang = (language or "bilingual").strip().lower()
+    if lang not in ("bilingual", "zh", "en"):
+        lang = "bilingual"
+
+    date_str = (meeting_date or "").strip() or datetime.date.today().isoformat()
+    title_str = (meeting_title or "").strip() or f"{date_str} 教会执事会会议纪要"
+    ctx_str = (context or "").strip()
+
+    if lang == "zh":
+        lang_instruction = (
+            "请全程使用简洁清晰的【简体中文】输出，适合直接复制到微信群、邮件或备忘录中编辑转发。"
+        )
+        template_block = f"""请严格按照以下结构输出（使用清晰纯文本/轻 Markdown，不要输出多余寒暄或代码块围栏）：
+
+# {title_str}
+日期：{date_str}
+
+## 一、会议核心总结
+（按讨论议题分条整理，如财务预算、各部事工、敬拜/主日安排、场地维护、牧养/关怀、宣教外展等，只总结记录中真实提到的议题）
+
+## 二、重要决议事项
+- （列出会议达成一致的决定；若无明确决议则写「本次会议未记录正式决议」）
+
+## 三、待办事项（Action Items）
+- [ ] 事项内容 ｜ 负责人：XXX（未提及填「待定」）｜ 截止时间：XXX（未提及填「待定」）
+
+## 四、代祷与下次会议跟进
+- （列出提到的代祷事项、需继续讨论或下次执事会跟进的问题）"""
+    elif lang == "en":
+        lang_instruction = (
+            "Write the entire meeting minutes in clear, concise American English, "
+            "ready to edit and forward via email, WhatsApp, or church notes."
+        )
+        template_block = f"""Output strictly using this clean structure (no code fences or extra chatter):
+
+# {title_str}
+Date: {date_str}
+
+## 1. Executive Summary
+(Group key discussion topics concisely—e.g. finances, ministries, Sunday worship, facilities, pastoral care, outreach—based strictly on what was discussed.)
+
+## 2. Key Decisions
+- (List concrete decisions agreed upon; if none, write "No formal decisions recorded.")
+
+## 3. Action Items
+- [ ] Task description | Owner: TBD if unspecified | Due: TBD if unspecified
+
+## 4. Prayer & Follow-up for Next Meeting
+- (List prayer requests, open questions, or items deferred to the next deacon board meeting.)"""
+    else:
+        lang_instruction = (
+            "请使用【中英双语对照】输出（每条要点或每个小节同时给出简体中文与自然地道的英文），"
+            "方便中国执事与美国同工在微信群/邮件中共同阅读、修改和跟进。"
+        )
+        template_block = f"""请严格按照以下双语结构输出（不要输出代码块围栏或多余开场白）：
+
+# {title_str} / Church Deacon Board Meeting Minutes
+日期 Date：{date_str}
+
+## 一、会议核心总结 / Executive Summary
+（按讨论议题分条归纳，每条先写简洁中文，紧接对应英文翻译）
+
+## 二、重要决议 / Key Decisions
+- 中文决议内容 / English decision summary（若无明确决议则注明）
+
+## 三、待办事项 / Action Items
+- [ ] 中文事项 / English task ｜ 负责人 Owner：XXX（未提及填 待定/TBD）｜ 截止 Due：XXX（未提及填 待定/TBD）
+
+## 四、代祷与下次跟进 / Prayer & Next Steps
+- 中文内容 / English summary"""
+
+    ctx_section = f"\n会议背景/参与者/术语参考：\n{ctx_str}\n" if ctx_str else ""
+    trimmed_transcript = (transcript or "").strip()[-60000:]
+
+    return (
+        "你是一位专业、严谨的教会执事会会议记录助手（Church Deacon Board Meeting Secretary）。\n"
+        "以下是今天实时同传过程中记录的会议文字记录（可能包含口语重复、少量语音识别错别字或中英双语片段）。\n"
+        "请仔细阅读并提炼出结构清晰、准确实用的会议总结与待办事项清单。\n\n"
+        "重要原则：\n"
+        "1. 严格忠实于会议记录，绝不编造未提及的数字、金额、人名、日期或决议。\n"
+        "2. 自动合并零碎重复的口语发言，按议题归类整理。\n"
+        "3. 尽量准确捕捉每一项具体待办（Action Item）及其负责人、时间节点；未明确提到的标注「待定 / TBD」。\n"
+        f"4. {lang_instruction}\n"
+        f"{ctx_section}\n"
+        f"{template_block}\n\n"
+        "=== 会议原始记录 ===\n"
+        f"{trimmed_transcript}\n"
+    )
+
+
+async def generate_meeting_summary(
+    transcript: str,
+    *,
+    language: str = "bilingual",
+    meeting_title: str = "",
+    meeting_date: str = "",
+    context: str = "",
+    gemini_api_key: str = "",
+    dashscope_api_key: str = "",
+    dashscope_region: str = "cn-beijing",
+) -> dict[str, str]:
+    """Generate structured meeting minutes using Gemini 2.5 Flash or DashScope Qwen-Plus."""
+    prompt = build_meeting_summary_prompt(
+        transcript,
+        language=language,
+        meeting_title=meeting_title,
+        meeting_date=meeting_date,
+        context=context,
+    )
+
+    g_key = (gemini_api_key or os.getenv("GEMINI_API_KEY", "")).strip()
+    if g_key == "your_google_ai_studio_api_key_here":
+        g_key = ""
+    d_key = (dashscope_api_key or os.getenv("DASHSCOPE_API_KEY", "")).strip()
+    if d_key == "your_dashscope_api_key_here":
+        d_key = ""
+
+    if not g_key and not d_key:
+        raise ValueError("未检测到 GEMINI_API_KEY 或 DASHSCOPE_API_KEY，无法生成 AI 会议总结。")
+
+    errors: list[str] = []
+
+    # 1. Try Google Gemini (gemini-2.5-flash) first when configured
+    if g_key:
+        try:
+            client = genai.Client(api_key=g_key)
+            resp = await client.aio.models.generate_content(
+                model="gemini-2.5-flash",
+                contents=prompt,
+                config=types.GenerateContentConfig(temperature=0.2),
+            )
+            text = (getattr(resp, "text", None) or "").strip()
+            if text:
+                return {"summary": text, "provider": "gemini", "model": "gemini-2.5-flash"}
+            errors.append("Gemini 返回空内容")
+        except Exception as exc:
+            logger.warning("Gemini meeting summary failed: %s", exc)
+            errors.append(f"Gemini: {exc}")
+
+    # 2. Fallback (or primary if only DashScope key exists): DashScope Qwen-Plus
+    if d_key:
+        reg_key = dashscope_region if dashscope_region in DASHSCOPE_REGIONS else "cn-beijing"
+        base_host = DASHSCOPE_REGIONS[reg_key]["default_host"]
+        url = f"https://{base_host}/compatible-mode/v1/chat/completions"
+        try:
+            async with httpx.AsyncClient(timeout=45.0) as http_client:
+                resp = await http_client.post(
+                    url,
+                    headers={
+                        "Authorization": f"Bearer {d_key}",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "model": "qwen-plus",
+                        "temperature": 0.2,
+                        "messages": [
+                            {
+                                "role": "system",
+                                "content": "You are a concise, accurate bilingual church deacon board meeting secretary.",
+                            },
+                            {"role": "user", "content": prompt},
+                        ],
+                    },
+                )
+                if resp.status_code >= 400:
+                    raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:200]}")
+                data = resp.json()
+                text = (
+                    (data.get("choices") or [{}])[0]
+                    .get("message", {})
+                    .get("content", "")
+                    .strip()
+                )
+                if text:
+                    return {"summary": text, "provider": "dashscope", "model": "qwen-plus"}
+                errors.append("Qwen-Plus 返回空内容")
+        except Exception as exc:
+            logger.warning("DashScope meeting summary failed: %s", exc)
+            errors.append(f"Qwen-Plus: {exc}")
+
+    raise RuntimeError("生成会议总结失败：" + "；".join(errors))
+
+
+async def api_meeting_summarize(request: Request) -> JSONResponse:
+    """Generate editable church deacon board meeting minutes & action items from transcript."""
+    if not is_authorized_host(request):
+        return JSONResponse({"error": "需要音控台本机访问或主持人口令登录"}, status_code=403)
+    try:
+        payload = await request.json()
+    except Exception:
+        return JSONResponse({"error": "无效的 JSON 请求"}, status_code=400)
+
+    transcript = str(payload.get("transcript") or "").strip()
+    if len(transcript) < 10:
+        return JSONResponse(
+            {"error": "会议记录内容太短，请先进行一段会议同传后再生成总结。"},
+            status_code=400,
+        )
+
+    language = str(payload.get("language") or "bilingual").strip().lower()
+    meeting_title = str(payload.get("title") or "").strip()
+    meeting_date = str(payload.get("date") or "").strip()
+    context = str(payload.get("context") or "").strip()
+    region = (
+        str(payload.get("dashscope_region") or "").strip()
+        or os.getenv("DASHSCOPE_REGION", "cn-beijing").strip()
+        or "cn-beijing"
+    )
+
+    try:
+        result = await generate_meeting_summary(
+            transcript,
+            language=language,
+            meeting_title=meeting_title,
+            meeting_date=meeting_date,
+            context=context,
+            gemini_api_key=str(payload.get("gemini_api_key") or ""),
+            dashscope_api_key=str(payload.get("dashscope_api_key") or ""),
+            dashscope_region=region,
+        )
+        return JSONResponse({"status": "ok", **result})
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except Exception as exc:
+        logger.exception("Meeting summary generation failed: %s", exc)
+        return JSONResponse({"error": str(exc)}, status_code=502)
+
+
 routes = [
     Route("/", homepage),
     Route("/host", host_page),
@@ -3699,6 +3936,7 @@ routes = [
     Route("/api/keys", api_keys, methods=["POST"]),
     Route("/api/system/update-status", api_system_update_status),
     Route("/api/system/update", api_system_update, methods=["POST"]),
+    Route("/api/meeting/summarize", api_meeting_summarize, methods=["POST"]),
     Route("/api/qwen/webrtc-sdp", api_qwen_webrtc_sdp, methods=["POST"]),
     Route("/api/transcript/log", api_transcript_log, methods=["POST"]),
     Route("/api/scripture/fetch", api_scripture_fetch, methods=["POST"]),

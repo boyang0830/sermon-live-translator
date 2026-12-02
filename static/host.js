@@ -1,7 +1,8 @@
-import { Pcm24kPlayer } from "/static/audio-player.js?v=5";
+import { Pcm24kPlayer } from "/static/audio-player.js?v=7";
 
 const PREFS_KEY = "sermon_mobile_host_prefs_v2";
 const PREV_PREFS_KEY = "sermon_mobile_host_prefs_v1";
+const MEETING_STORAGE_KEY = "sermon_mobile_host_meeting_v1";
 const FALLBACK_BIBLE_VERSIONS = [
   { id: "NIV", label: "NIV · New International Version" },
   { id: "ESV", label: "ESV · English Standard Version" },
@@ -57,6 +58,19 @@ const el = {
   hostScriptureText: document.getElementById("hostScriptureText"),
   dismissHostScriptureBtn: document.getElementById("dismissHostScriptureBtn"),
 
+  minutesCard: document.getElementById("minutesCard"),
+  transcriptCountBadge: document.getElementById("transcriptCountBadge"),
+  resetMeetingLogBtn: document.getElementById("resetMeetingLogBtn"),
+  meetingTitleInput: document.getElementById("meetingTitleInput"),
+  minutesLangSelect: document.getElementById("minutesLangSelect"),
+  generateMinutesBtn: document.getElementById("generateMinutesBtn"),
+  minutesStatusHint: document.getElementById("minutesStatusHint"),
+  minutesEditor: document.getElementById("minutesEditor"),
+  shareMinutesBtn: document.getElementById("shareMinutesBtn"),
+  copyMinutesBtn: document.getElementById("copyMinutesBtn"),
+  downloadMinutesBtn: document.getElementById("downloadMinutesBtn"),
+  copyRawTranscriptBtn: document.getElementById("copyRawTranscriptBtn"),
+
   moreSettingsSummary: document.getElementById("moreSettingsSummary"),
   bibleVersionField: document.getElementById("bibleVersionField"),
   scripturePassageField: document.getElementById("scripturePassageField"),
@@ -99,11 +113,16 @@ const state = {
   activeAudioTurnId: null,
   entriesByTurn: new Map(),
   turnOrder: [],
+
+  // Full chronological meeting record for Deacon Board summary & action items (never truncated at 40)
+  meetingTurns: new Map(),
+  meetingTurnOrder: [],
+  meetingSaveTimer: null,
 };
 
 const player = new Pcm24kPlayer({
-  lookaheadSeconds: 0.14,
-  maxBufferSeconds: 2.0,
+  lookaheadSeconds: 0.24,
+  maxBufferSeconds: 12.0,
   enableKeepAlive: true,
 });
 
@@ -373,6 +392,278 @@ function clearCaptions() {
   el.captionEmpty.classList.remove("hidden");
 }
 
+function todayIsoDate() {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function nowHmTime() {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function defaultMeetingTitle() {
+  return `${todayIsoDate()} 教会执事会会议纪要`;
+}
+
+function updateTranscriptBadge() {
+  if (!el.transcriptCountBadge) return;
+  el.transcriptCountBadge.textContent = `已记 ${state.meetingTurnOrder.length} 句`;
+}
+
+function scheduleSaveMeetingDraft() {
+  if (state.meetingSaveTimer) return;
+  state.meetingSaveTimer = setTimeout(() => {
+    state.meetingSaveTimer = null;
+    saveMeetingDraftNow();
+  }, 800);
+}
+
+function saveMeetingDraftNow() {
+  try {
+    const turns = state.meetingTurnOrder.map((k) => ({
+      key: k,
+      ...state.meetingTurns.get(k),
+    }));
+    localStorage.setItem(
+      MEETING_STORAGE_KEY,
+      JSON.stringify({
+        date: todayIsoDate(),
+        title: el.meetingTitleInput?.value || "",
+        language: el.minutesLangSelect?.value || "bilingual",
+        minutes: el.minutesEditor?.value || "",
+        turns,
+      })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function loadMeetingDraft() {
+  try {
+    const raw = localStorage.getItem(MEETING_STORAGE_KEY);
+    if (!raw) {
+      if (el.meetingTitleInput && !el.meetingTitleInput.value) {
+        el.meetingTitleInput.value = defaultMeetingTitle();
+      }
+      updateTranscriptBadge();
+      return;
+    }
+    const saved = JSON.parse(raw);
+    if (el.meetingTitleInput) {
+      el.meetingTitleInput.value = saved.title || defaultMeetingTitle();
+    }
+    if (el.minutesLangSelect && saved.language) {
+      el.minutesLangSelect.value = saved.language;
+    }
+    if (el.minutesEditor && saved.minutes) {
+      el.minutesEditor.value = saved.minutes;
+    }
+    if (Array.isArray(saved.turns)) {
+      state.meetingTurns.clear();
+      state.meetingTurnOrder = [];
+      for (const item of saved.turns) {
+        if (!item || !item.key) continue;
+        state.meetingTurns.set(item.key, {
+          time: item.time || "",
+          source: item.source || "",
+          target: item.target || "",
+        });
+        state.meetingTurnOrder.push(item.key);
+      }
+    }
+    updateTranscriptBadge();
+  } catch {
+    if (el.meetingTitleInput && !el.meetingTitleInput.value) {
+      el.meetingTitleInput.value = defaultMeetingTitle();
+    }
+  }
+}
+
+function recordMeetingTurn(turnId, field, text, append = false) {
+  const clean = String(text || "");
+  if (!clean.trim()) return;
+  const key = `${state.sessionGen}:${Number(turnId)}`;
+  let rec = state.meetingTurns.get(key);
+  if (!rec) {
+    rec = { time: nowHmTime(), source: "", target: "" };
+    state.meetingTurns.set(key, rec);
+    state.meetingTurnOrder.push(key);
+    updateTranscriptBadge();
+  }
+  if (append) {
+    rec[field] = (rec[field] || "") + clean;
+  } else {
+    rec[field] = clean;
+  }
+  scheduleSaveMeetingDraft();
+}
+
+function buildFormattedRawTranscript() {
+  const lines = [];
+  for (const key of state.meetingTurnOrder) {
+    const rec = state.meetingTurns.get(key);
+    if (!rec) continue;
+    const src = (rec.source || "").trim();
+    const tgt = (rec.target || "").trim();
+    if (!src && !tgt) continue;
+    const prefix = rec.time ? `[${rec.time}] ` : "";
+    if (src && tgt) {
+      lines.push(`${prefix}${src}  ||  ${tgt}`);
+    } else {
+      lines.push(`${prefix}${src || tgt}`);
+    }
+  }
+  return lines.join("\n");
+}
+
+async function handleGenerateMinutes() {
+  const rawTranscript = buildFormattedRawTranscript();
+  if (rawTranscript.length < 10) {
+    showAlert("目前还没有足够的会议发言记录，请先开始会议同传，等大家发言后再点「生成总结与待办」。");
+    return;
+  }
+
+  const btn = el.generateMinutesBtn;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "⏳ 整理纪要中...";
+  }
+  if (el.minutesStatusHint) {
+    el.minutesStatusHint.textContent = `正在根据已记录的 ${state.meetingTurnOrder.length} 句发言提炼会议总结与待办事项...`;
+  }
+  showAlert("");
+
+  try {
+    const res = await fetch("/api/meeting/summarize", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        transcript: rawTranscript,
+        language: el.minutesLangSelect?.value || "bilingual",
+        title: el.meetingTitleInput?.value?.trim() || defaultMeetingTitle(),
+        date: todayIsoDate(),
+        context: el.contextInput?.value || "",
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showAlert(data.error || `生成失败（HTTP ${res.status}）`);
+      if (el.minutesStatusHint) {
+        el.minutesStatusHint.textContent = `生成失败：${data.error || "请稍后重试"}`;
+      }
+      return;
+    }
+
+    if (el.minutesEditor) {
+      el.minutesEditor.value = data.summary || "";
+      el.minutesEditor.scrollTop = 0;
+    }
+    saveMeetingDraftNow();
+    if (el.minutesStatusHint) {
+      el.minutesStatusHint.textContent = `✅ 已生成会议总结与待办（${data.model || "AI"}），你可以直接点击下方文本框修改，再一键转发或保存。`;
+    }
+    showAlert("✅ 会议总结与待办事项已生成，可直接修改并一键转发！", "info");
+  } catch (err) {
+    showAlert(`请求生成会议总结失败：${err.message}`);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "✨ 生成总结与待办";
+    }
+  }
+}
+
+async function shareMinutes() {
+  const text = (el.minutesEditor?.value || "").trim();
+  if (!text) {
+    showAlert("请先点击「✨ 生成总结与待办」，或在文本框中输入纪要内容。");
+    return;
+  }
+  const title = (el.meetingTitleInput?.value || "").trim() || defaultMeetingTitle();
+  if (navigator.share) {
+    try {
+      await navigator.share({ title, text });
+      return;
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+    }
+  }
+  await copyMinutes();
+}
+
+async function copyMinutes() {
+  const text = (el.minutesEditor?.value || "").trim();
+  if (!text) {
+    showAlert("当前纪要为空，请先点击「✨ 生成总结与待办」。");
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    showAlert("✅ 已复制会议总结与待办到剪贴板，可直接粘贴到微信群或邮件。", "info");
+  } catch {
+    el.minutesEditor?.select();
+    document.execCommand?.("copy");
+    showAlert("✅ 已尝试复制会议纪要，若未成功可长按文本框全选复制。", "info");
+  }
+}
+
+function downloadMinutesFile() {
+  const text = (el.minutesEditor?.value || "").trim();
+  if (!text) {
+    showAlert("当前纪要为空，请先点击「✨ 生成总结与待办」。");
+    return;
+  }
+  const title = (el.meetingTitleInput?.value || "").trim() || defaultMeetingTitle();
+  const safeName = title.replace(/[\\/:*?"<>|]+/g, "-").slice(0, 60) || `meeting-${todayIsoDate()}`;
+  const blob = new Blob([text + "\n"], { type: "text/markdown;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${safeName}.md`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  showAlert(`💾 已保存文件：${safeName}.md`, "info");
+}
+
+async function copyRawTranscript() {
+  const raw = buildFormattedRawTranscript();
+  if (!raw) {
+    showAlert("目前还没有会议发言原记录。");
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(raw);
+    showAlert(`✅ 已复制全部 ${state.meetingTurnOrder.length} 句会议原始双语记录。`, "info");
+  } catch {
+    showAlert("复制原记录失败，请检查浏览器剪贴板权限。");
+  }
+}
+
+function resetMeetingLog() {
+  if (
+    (state.meetingTurnOrder.length > 0 || (el.minutesEditor?.value || "").trim()) &&
+    !window.confirm("确定清空本次已记录的会议发言和纪要草稿，开始一场新会议吗？")
+  ) {
+    return;
+  }
+  state.meetingTurns.clear();
+  state.meetingTurnOrder = [];
+  clearCaptions();
+  if (el.meetingTitleInput) el.meetingTitleInput.value = defaultMeetingTitle();
+  if (el.minutesEditor) el.minutesEditor.value = "";
+  if (el.minutesStatusHint) {
+    el.minutesStatusHint.textContent = "已清空，准备好记录新会议。";
+  }
+  updateTranscriptBadge();
+  saveMeetingDraftNow();
+}
+
 async function startMicCapture() {
   // Table pickup mode: AGC + noiseSuppression boost voices sitting around a small-group table
   // while echoCancellation=false preserves natural voice tone (host speaker is muted by default)
@@ -530,10 +821,16 @@ async function startBroadcast() {
       } else if (msg.state === "stopped") {
         stopBroadcast(false);
       }
+    } else if (msg.type === "input_transcript" && msg.turn_id !== undefined) {
+      recordMeetingTurn(msg.turn_id, "source", msg.text, true);
+    } else if (msg.type === "input_transcript_replace" && msg.turn_id !== undefined) {
+      recordMeetingTurn(msg.turn_id, "source", (msg.text || "") + (msg.stash || ""), false);
     } else if (msg.type === "output_transcript" && msg.turn_id !== undefined) {
       renderCaptionLine(msg.turn_id, msg.text, "", true);
+      recordMeetingTurn(msg.turn_id, "target", msg.text, true);
     } else if (msg.type === "output_transcript_replace" && msg.turn_id !== undefined) {
       renderCaptionLine(msg.turn_id, msg.text, msg.stash || "", false);
+      recordMeetingTurn(msg.turn_id, "target", (msg.text || "") + (msg.stash || ""), false);
     } else if (msg.type === "turn_complete" && msg.turn_id !== undefined) {
       const entry = state.entriesByTurn.get(`${state.sessionGen}:${Number(msg.turn_id)}`);
       if (entry && entry.stash) {
@@ -542,6 +839,7 @@ async function startBroadcast() {
         entry.cSpan.textContent = entry.text;
         entry.sSpan.textContent = "";
       }
+      saveMeetingDraftNow();
     } else if (msg.type === "stats" && msg.stats) {
       updateCost(msg.stats);
     } else if (msg.type === "scripture_card") {
@@ -608,6 +906,10 @@ async function stopBroadcast(notify = true) {
     } catch {
       // Ignore
     }
+  }
+  saveMeetingDraftNow();
+  if (state.meetingTurnOrder.length > 0 && el.minutesStatusHint) {
+    el.minutesStatusHint.textContent = `会议已暂停/停止（共记录 ${state.meetingTurnOrder.length} 句发言），点击上方「✨ 生成总结与待办」即可整理今日纪要！`;
   }
   setUiState("idle", "已停止，随时可重新开始");
 }
@@ -715,7 +1017,7 @@ async function loadAuthorizedWorkspace() {
     prefs.model && validIds.has(prefs.model) ? prefs.model : smartDefault;
 
   setDirection(prefs.direction || cfg.default_direction || "zh-en");
-  setSceneMode(prefs.sceneMode || "sermon", false);
+  setSceneMode(prefs.sceneMode || "meeting", false);
   if (el.bibleVersionSelect) {
     const versions =
       Array.isArray(cfg.bible_versions) && cfg.bible_versions.length > 0
@@ -776,6 +1078,17 @@ async function init() {
   el.stopBtn.addEventListener("click", () => stopBroadcast(true));
   el.clearCaptionsBtn.addEventListener("click", clearCaptions);
   el.savePinBtn.addEventListener("click", saveRoomPin);
+
+  el.generateMinutesBtn?.addEventListener("click", handleGenerateMinutes);
+  el.shareMinutesBtn?.addEventListener("click", shareMinutes);
+  el.copyMinutesBtn?.addEventListener("click", copyMinutes);
+  el.downloadMinutesBtn?.addEventListener("click", downloadMinutesFile);
+  el.copyRawTranscriptBtn?.addEventListener("click", copyRawTranscript);
+  el.resetMeetingLogBtn?.addEventListener("click", resetMeetingLog);
+  el.minutesEditor?.addEventListener("input", scheduleSaveMeetingDraft);
+  el.meetingTitleInput?.addEventListener("input", scheduleSaveMeetingDraft);
+  el.minutesLangSelect?.addEventListener("change", saveMeetingDraftNow);
+  loadMeetingDraft();
 
   el.monitorAudioToggle.addEventListener("change", async () => {
     const enabled = el.monitorAudioToggle.checked;

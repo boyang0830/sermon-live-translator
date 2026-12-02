@@ -1292,3 +1292,77 @@ def test_mobile_host_scene_mode_sermon_vs_meeting():
     assert upd["session"]["enable_voice_clone"] is True
     assert upd["session"]["voice_clone_options"] == {"frequency": "always"}
     assert upd["session"]["audio"]["input"]["turn_detection"]["type"] == "speaker_detection"
+    assert upd["session"]["audio"]["input"]["turn_detection"]["silence_duration_ms"] == 750
+
+
+def test_deacon_meeting_minutes_prompt_and_summarize_endpoint(monkeypatch):
+    client = TestClient(server.app)
+
+    # 1. /host HTML renders the Meeting Minutes & Action Items card and action buttons
+    res_host = client.get("/host")
+    assert res_host.status_code == 200
+    for elem_id in (
+        'id="minutesCard"',
+        'id="generateMinutesBtn"',
+        'id="minutesEditor"',
+        'id="shareMinutesBtn"',
+        'id="copyMinutesBtn"',
+        'id="downloadMinutesBtn"',
+    ):
+        assert elem_id in res_host.text
+
+    # 2. Prompt builder formats bilingual / zh / en templates accurately
+    p_bi = server.build_meeting_summary_prompt(
+        "[19:05] 张执事：下周六维修教会停车场灯具，预算500美元。",
+        language="bilingual",
+        meeting_title="2026-12-02 执事会",
+        meeting_date="2026-12-02",
+    )
+    assert "中英双语对照" in p_bi
+    assert "Action Items" in p_bi
+    assert "预算500美元" in p_bi
+
+    p_zh = server.build_meeting_summary_prompt("讨论主日学教室安排", language="zh")
+    assert "简体中文" in p_zh
+    assert "待办事项" in p_zh
+
+    p_en = server.build_meeting_summary_prompt("Discuss parking lot lights", language="en")
+    assert "Executive Summary" in p_en
+    assert "Action Items" in p_en
+
+    # 3. /api/meeting/summarize rejects unauthorized external calls (403) and tiny transcripts (400)
+    monkeypatch.setenv("HOST_PIN", "2468")
+    r_unauth = client.post(
+        "/api/meeting/summarize",
+        headers={"X-Forwarded-For": "203.0.113.10"},
+        json={"transcript": "这是一段足够长的执事会讨论记录内容"},
+    )
+    assert r_unauth.status_code == 403
+
+    r_short = client.post("/api/meeting/summarize", json={"transcript": "hi"})
+    assert r_short.status_code == 400
+
+    # 4. Successful summary response with mocked LLM backend
+    async def fake_generate(transcript, **kwargs):
+        assert "停车场" in transcript
+        assert kwargs["language"] == "bilingual"
+        return {
+            "summary": "# 执事会纪要\n## 待办事项\n- [ ] 修缮停车场灯具 ｜ 负责人：张执事 ｜ 截止：下周六",
+            "provider": "gemini",
+            "model": "gemini-2.5-flash",
+        }
+
+    monkeypatch.setattr(server, "generate_meeting_summary", fake_generate)
+    r_ok = client.post(
+        "/api/meeting/summarize",
+        json={
+            "transcript": "[19:05] 张执事：下周六维修教会停车场灯具，预算500美元。",
+            "language": "bilingual",
+            "title": "2026-12-02 执事会",
+        },
+    )
+    assert r_ok.status_code == 200
+    body = r_ok.json()
+    assert body["status"] == "ok"
+    assert body["model"] == "gemini-2.5-flash"
+    assert "修缮停车场灯具" in body["summary"]

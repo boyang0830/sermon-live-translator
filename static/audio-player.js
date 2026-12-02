@@ -60,7 +60,7 @@ export class Pcm24kPlayer {
     onAudioLevel,
     onStateChange,
     lookaheadSeconds = 0.08,
-    maxBufferSeconds = 2.2,
+    maxBufferSeconds = 12.0,
     turnClearHoldMs = 950,
     enableKeepAlive = false,
   } = {}) {

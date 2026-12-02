@@ -1,4 +1,4 @@
-import { Pcm24kPlayer } from "/static/audio-player.js?v=6";
+import { Pcm24kPlayer } from "/static/audio-player.js?v=7";
 
 const PREFS_KEY = "sermon_listener_prefs_v2";
 const PIN_SESSION_KEY = "sermon_listener_pin";
@@ -161,8 +161,8 @@ function t(key) {
 }
 
 const player = new Pcm24kPlayer({
-  lookaheadSeconds: 0.22,
-  maxBufferSeconds: 2.2,
+  lookaheadSeconds: 0.24,
+  maxBufferSeconds: 12.0,
   turnClearHoldMs: 950,
   enableKeepAlive: true,
   onActiveTurnChange: (turnId) => {

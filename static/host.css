@@ -718,3 +718,94 @@ body {
   gap: 0.65rem;
   margin-top: 0.85rem;
 }
+
+/* Meeting Minutes & Action Items Card */
+.minutes-card {
+  border-color: rgba(76, 141, 255, 0.35);
+}
+
+.minutes-title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.badge-count {
+  font-size: 0.72rem;
+  font-weight: 650;
+  padding: 0.1rem 0.48rem;
+  border-radius: 999px;
+  background: rgba(76, 141, 255, 0.14);
+  color: var(--accent);
+  border: 1px solid rgba(76, 141, 255, 0.3);
+  white-space: nowrap;
+}
+
+.minutes-field {
+  margin-bottom: 0.55rem;
+}
+
+.minutes-gen-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.minutes-gen-row select {
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0.5rem 0.6rem;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 16px;
+}
+
+.minutes-gen-row .btn-sm {
+  flex-shrink: 0;
+  white-space: nowrap;
+  padding: 0.54rem 0.85rem;
+}
+
+.minutes-status {
+  margin: 0.5rem 0 0.55rem;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.minutes-editor {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 210px;
+  padding: 0.7rem 0.78rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1.55;
+  font-family: inherit;
+  resize: vertical;
+}
+
+.minutes-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.48rem;
+  margin-top: 0.65rem;
+}
+
+.minutes-actions .btn-sm {
+  width: 100%;
+  padding: 0.62rem 0.5rem;
+  font-size: 0.84rem;
+}
