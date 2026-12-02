@@ -814,6 +814,34 @@ body {
   font-size: 0.85rem;
 }
 
+.minutes-translate-bar {
+  margin-top: 0.55rem;
+}
+
+.minutes-translate-btn {
+  width: 100%;
+  padding: 0.58rem 0.7rem;
+  font-size: 0.84rem;
+  border-color: rgba(76, 141, 255, 0.42);
+  color: #bfdbfe;
+}
+
+.minutes-en-section {
+  margin-top: 0.65rem;
+  padding-top: 0.65rem;
+  border-top: 1px dashed var(--border);
+}
+
+.minutes-en-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.4rem;
+  font-size: 0.8rem;
+  font-weight: 650;
+  color: var(--accent);
+}
+
 /* Crisp tactile click feedback on all mobile buttons */
 button {
   transition: transform 0.1s ease, filter 0.12s ease, background-color 0.18s ease, border-color 0.18s ease;

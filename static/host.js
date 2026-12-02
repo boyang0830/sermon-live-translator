@@ -67,6 +67,12 @@ const el = {
   generateMinutesBtn: document.getElementById("generateMinutesBtn"),
   minutesStatusHint: document.getElementById("minutesStatusHint"),
   minutesEditor: document.getElementById("minutesEditor"),
+  translateMinutesBtn: document.getElementById("translateMinutesBtn"),
+  minutesEnSection: document.getElementById("minutesEnSection"),
+  minutesEnEditor: document.getElementById("minutesEnEditor"),
+  hideMinutesEnBtn: document.getElementById("hideMinutesEnBtn"),
+  copyEnMinutesBtn: document.getElementById("copyEnMinutesBtn"),
+  copyBilingualMinutesBtn: document.getElementById("copyBilingualMinutesBtn"),
   shareMinutesBtn: document.getElementById("shareMinutesBtn"),
   copyMinutesBtn: document.getElementById("copyMinutesBtn"),
   downloadMinutesBtn: document.getElementById("downloadMinutesBtn"),
@@ -489,8 +495,9 @@ function saveMeetingDraftNow() {
       JSON.stringify({
         date: todayIsoDate(),
         title: el.meetingTitleInput?.value || "",
-        language: el.minutesLangSelect?.value || "bilingual",
+        language: el.minutesLangSelect?.value || "zh",
         minutes: el.minutesEditor?.value || "",
+        minutesEn: el.minutesEnEditor?.value || "",
         rawTranscriptEdited: state.rawTranscriptEdited,
         editedRawTranscript: state.rawTranscriptEdited ? el.rawTranscriptEditor?.value || "" : "",
         turns,
@@ -515,11 +522,15 @@ function loadMeetingDraft() {
     if (el.meetingTitleInput) {
       el.meetingTitleInput.value = saved.title || defaultMeetingTitle();
     }
-    if (el.minutesLangSelect && saved.language) {
-      el.minutesLangSelect.value = saved.language;
+    if (el.minutesLangSelect) {
+      el.minutesLangSelect.value = saved.minutes && saved.language ? saved.language : "zh";
     }
     if (el.minutesEditor && saved.minutes) {
       el.minutesEditor.value = saved.minutes;
+    }
+    if (el.minutesEnEditor && saved.minutesEn) {
+      el.minutesEnEditor.value = saved.minutesEn;
+      el.minutesEnSection?.classList.remove("hidden");
     }
     if (Array.isArray(saved.turns)) {
       state.meetingTurns.clear();
@@ -611,7 +622,7 @@ async function handleGenerateMinutes() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         transcript: rawTranscript,
-        language: el.minutesLangSelect?.value || "bilingual",
+        language: el.minutesLangSelect?.value || "zh",
         title: el.meetingTitleInput?.value?.trim() || defaultMeetingTitle(),
         date: todayIsoDate(),
         context: el.contextInput?.value || "",
@@ -643,9 +654,90 @@ async function handleGenerateMinutes() {
     if (btn) {
       btn.disabled = false;
       if (!btn.classList.contains("btn-done")) {
-        btn.textContent = "✨ 生成总结与待办";
+        btn.textContent = "✨ 生成中文总结";
       }
     }
+  }
+}
+
+function getCombinedExportMinutes() {
+  const main = (el.minutesEditor?.value || "").trim();
+  const en = (el.minutesEnEditor?.value || "").trim();
+  if (main && en) {
+    return `${main}\n\n---\n\n${en}`;
+  }
+  return main || en;
+}
+
+async function handleTranslateMinutesToEnglish() {
+  const srcText = (el.minutesEditor?.value || "").trim();
+  if (srcText.length < 5) {
+    showToast("请先生成或输入中文会议总结，再点击翻译为英文", true, 2400);
+    return;
+  }
+
+  const btn = el.translateMinutesBtn;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "⏳ 正在翻译成英文...";
+  }
+  try {
+    const res = await fetch("/api/meeting/translate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: srcText, target_language: "en" }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showToast(data.error || `翻译失败（HTTP ${res.status}）`, true, 2600);
+      return;
+    }
+    if (el.minutesEnEditor) {
+      el.minutesEnEditor.value = data.translation || "";
+    }
+    el.minutesEnSection?.classList.remove("hidden");
+    saveMeetingDraftNow();
+    flashButtonDone(btn, "✅ 已生成英文版");
+    showToast("✅ 英文版会议纪要已生成，可编辑或复制发给美国同工", false, 2400);
+  } catch (err) {
+    showToast(`翻译请求失败：${err.message}`, true, 2600);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      if (!btn.classList.contains("btn-done")) {
+        btn.textContent = "🌐 将上方总结翻译成英文版（发给美国同工）";
+      }
+    }
+  }
+}
+
+async function copyEnMinutes() {
+  const text = (el.minutesEnEditor?.value || "").trim();
+  if (!text) {
+    showToast("英文版为空，请先点击翻译成英文版", true, 2200);
+    return;
+  }
+  const ok = await copyTextReliable(text, el.minutesEnEditor);
+  if (ok) {
+    flashButtonDone(el.copyEnMinutesBtn, "✅ 已复制英文版");
+    showToast("✅ 英文版纪要已复制，可粘贴发给美国同工", false, 2200);
+  } else {
+    showToast("请长按英文框全选复制", true, 2400);
+  }
+}
+
+async function copyBilingualMinutes() {
+  const combined = getCombinedExportMinutes();
+  if (!combined) {
+    showToast("当前纪要为空", true, 2200);
+    return;
+  }
+  const ok = await copyTextReliable(combined);
+  if (ok) {
+    flashButtonDone(el.copyBilingualMinutesBtn, "✅ 已复制中英合集");
+    showToast("✅ 已复制中英双语合集，可直接粘贴到微信群", false, 2200);
+  } else {
+    showToast("复制受限，请手动选择复制", true, 2400);
   }
 }
 
@@ -693,9 +785,9 @@ async function copyTextReliable(text, fallbackInput = null) {
 }
 
 async function shareMinutes() {
-  const text = (el.minutesEditor?.value || "").trim();
+  const text = getCombinedExportMinutes();
   if (!text) {
-    showToast("请先点击「✨ 生成总结与待办」再分享文档", true);
+    showToast("请先点击「✨ 生成中文总结」再分享文档", true, 2200);
     return;
   }
   const safeName = buildSafeMinutesFilename();
@@ -740,9 +832,9 @@ async function copyMinutes() {
 }
 
 function downloadMinutesFile() {
-  const text = (el.minutesEditor?.value || "").trim();
+  const text = getCombinedExportMinutes();
   if (!text) {
-    showToast("当前纪要为空，请先点「✨ 生成总结与待办」", true, 2200);
+    showToast("当前纪要为空，请先点「✨ 生成中文总结」", true, 2200);
     return;
   }
   const safeName = buildSafeMinutesFilename();
@@ -792,6 +884,8 @@ function resetMeetingLog() {
   clearCaptions();
   if (el.meetingTitleInput) el.meetingTitleInput.value = defaultMeetingTitle();
   if (el.minutesEditor) el.minutesEditor.value = "";
+  if (el.minutesEnEditor) el.minutesEnEditor.value = "";
+  el.minutesEnSection?.classList.add("hidden");
   if (el.rawTranscriptEditor) el.rawTranscriptEditor.value = "";
   if (el.minutesStatusHint) {
     el.minutesStatusHint.textContent = "已清空，准备好记录新会议。";
@@ -1425,12 +1519,19 @@ async function init() {
   el.savePinBtn.addEventListener("click", saveRoomPin);
 
   el.generateMinutesBtn?.addEventListener("click", handleGenerateMinutes);
+  el.translateMinutesBtn?.addEventListener("click", handleTranslateMinutesToEnglish);
+  el.hideMinutesEnBtn?.addEventListener("click", () => {
+    el.minutesEnSection?.classList.add("hidden");
+  });
+  el.copyEnMinutesBtn?.addEventListener("click", copyEnMinutes);
+  el.copyBilingualMinutesBtn?.addEventListener("click", copyBilingualMinutes);
   el.shareMinutesBtn?.addEventListener("click", shareMinutes);
   el.copyMinutesBtn?.addEventListener("click", copyMinutes);
   el.downloadMinutesBtn?.addEventListener("click", downloadMinutesFile);
   el.copyRawTranscriptBtn?.addEventListener("click", copyRawTranscript);
   el.resetMeetingLogBtn?.addEventListener("click", resetMeetingLog);
   el.minutesEditor?.addEventListener("input", scheduleSaveMeetingDraft);
+  el.minutesEnEditor?.addEventListener("input", scheduleSaveMeetingDraft);
   el.meetingTitleInput?.addEventListener("input", scheduleSaveMeetingDraft);
   el.minutesLangSelect?.addEventListener("change", saveMeetingDraftNow);
   el.transcriptCountBadge?.addEventListener("click", () => {

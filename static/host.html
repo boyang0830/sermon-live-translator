@@ -11,7 +11,7 @@
   <link rel="manifest" href="/static/host-manifest.json" />
   <link rel="apple-touch-icon" href="/static/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
-  <link rel="stylesheet" href="/static/host.css?v=7" />
+  <link rel="stylesheet" href="/static/host.css?v=8" />
 </head>
 <body>
   <div class="host-shell">
@@ -223,25 +223,52 @@
 
         <div class="minutes-gen-row">
           <select id="minutesLangSelect" aria-label="会议纪要语言">
-            <option value="bilingual" selected>中英双语纪要</option>
-            <option value="zh">仅中文纪要</option>
-            <option value="en">English Only</option>
+            <option value="zh" selected>中文纪要（默认）</option>
+            <option value="bilingual">中英双语纪要</option>
+            <option value="en">仅英文纪要</option>
           </select>
           <button type="button" class="btn-sm btn-primary" id="generateMinutesBtn">
-            ✨ 生成总结与待办
+            ✨ 生成中文总结
           </button>
         </div>
 
         <p class="help-text minutes-status" id="minutesStatusHint">
-          点上方「已记 X 句」可查看并修改原记录，修改后再点「✨ 生成总结与待办」。
+          默认生成中文会议总结与待办，修改满意后可一键翻译为英文版发给美国同工。
         </p>
 
         <textarea
           id="minutesEditor"
           class="minutes-editor"
           rows="10"
-          placeholder="点击上方「✨ 生成总结与待办」后，会议核心总结、决议事项与待办清单会出现在这里，你可以直接在手机上修改文字后一键复制到微信群或保存文件。"
+          placeholder="点击上方「✨ 生成中文总结」后，会议核心总结、决议事项与待办清单会出现在这里，可直接修改文字后复制发微信，或点击下方一键翻译成英文版。"
         ></textarea>
+
+        <div class="minutes-translate-bar">
+          <button type="button" class="btn-sm btn-ghost minutes-translate-btn" id="translateMinutesBtn">
+            🌐 将上方总结翻译成英文版（发给美国同工）
+          </button>
+        </div>
+
+        <div class="minutes-en-section hidden" id="minutesEnSection">
+          <div class="minutes-en-head">
+            <span>🇺🇸 English Translation（可编辑）</span>
+            <button type="button" class="btn-text" id="hideMinutesEnBtn">收起</button>
+          </div>
+          <textarea
+            id="minutesEnEditor"
+            class="minutes-editor"
+            rows="9"
+            placeholder="English version of the meeting minutes..."
+          ></textarea>
+          <div class="minutes-actions">
+            <button type="button" class="btn-sm btn-primary" id="copyEnMinutesBtn">
+              💬 复制英文版
+            </button>
+            <button type="button" class="btn-sm btn-ghost" id="copyBilingualMinutesBtn">
+              📋 复制中英合集
+            </button>
+          </div>
+        </div>
 
         <div class="minutes-actions">
           <button type="button" class="btn-sm btn-primary" id="copyMinutesBtn">
@@ -334,6 +361,6 @@
   <!-- Floating Bottom Toast Feedback (always visible even when scrolled down) -->
   <div class="host-toast" id="hostToast" role="status" aria-live="polite"></div>
 
-  <script type="module" src="/static/host.js?v=12"></script>
+  <script type="module" src="/static/host.js?v=13"></script>
 </body>
 </html>

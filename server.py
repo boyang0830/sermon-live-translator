@@ -3893,7 +3893,7 @@ async def api_meeting_summarize(request: Request) -> JSONResponse:
             status_code=400,
         )
 
-    language = str(payload.get("language") or "bilingual").strip().lower()
+    language = str(payload.get("language") or "zh").strip().lower()
     meeting_title = str(payload.get("title") or "").strip()
     meeting_date = str(payload.get("date") or "").strip()
     context = str(payload.get("context") or "").strip()
@@ -3922,6 +3922,136 @@ async def api_meeting_summarize(request: Request) -> JSONResponse:
         return JSONResponse({"error": str(exc)}, status_code=502)
 
 
+async def translate_meeting_minutes(
+    text: str,
+    *,
+    target_language: str = "en",
+    gemini_api_key: str = "",
+    dashscope_api_key: str = "",
+    dashscope_region: str = "cn-beijing",
+) -> dict[str, str]:
+    """Translate edited church deacon board meeting minutes faithfully (default: ZH -> EN)."""
+    tgt = (target_language or "en").strip().lower()
+    if tgt == "zh":
+        prompt = (
+            "请将以下教会执事会会议纪要准确、自然地翻译为【简体中文】。\n"
+            "严格保留原有的标题结构、列表、待办复选框（- [ ]）、人名、金额、日期与全部决议细节，不要遗漏或编造，不要输出多余说明或代码块围栏：\n\n"
+            f"{text.strip()[:30000]}"
+        )
+    else:
+        prompt = (
+            "Translate the following church deacon board meeting minutes faithfully into clear, natural American English.\n"
+            "Strictly preserve all headings, bullet points, action-item checkboxes (- [ ]), names, amounts, dates, and decisions. "
+            "Do not omit or invent any details, and do not add commentary or code fences:\n\n"
+            f"{text.strip()[:30000]}"
+        )
+
+    g_key = (gemini_api_key or os.getenv("GEMINI_API_KEY", "")).strip()
+    if g_key == "your_google_ai_studio_api_key_here":
+        g_key = ""
+    d_key = (dashscope_api_key or os.getenv("DASHSCOPE_API_KEY", "")).strip()
+    if d_key == "your_dashscope_api_key_here":
+        d_key = ""
+
+    if not g_key and not d_key:
+        raise ValueError("未检测到 GEMINI_API_KEY 或 DASHSCOPE_API_KEY，无法翻译会议纪要。")
+
+    errors: list[str] = []
+    if g_key:
+        try:
+            client = genai.Client(api_key=g_key)
+            resp = await client.aio.models.generate_content(
+                model="gemini-2.5-flash",
+                contents=prompt,
+                config=types.GenerateContentConfig(temperature=0.15),
+            )
+            out = (getattr(resp, "text", None) or "").strip()
+            if out:
+                return {"translation": out, "provider": "gemini", "model": "gemini-2.5-flash"}
+            errors.append("Gemini 返回空内容")
+        except Exception as exc:
+            logger.warning("Gemini meeting translation failed: %s", exc)
+            errors.append(f"Gemini: {exc}")
+
+    if d_key:
+        reg_key = dashscope_region if dashscope_region in DASHSCOPE_REGIONS else "cn-beijing"
+        base_host = DASHSCOPE_REGIONS[reg_key]["default_host"]
+        url = f"https://{base_host}/compatible-mode/v1/chat/completions"
+        try:
+            async with httpx.AsyncClient(timeout=45.0) as http_client:
+                resp = await http_client.post(
+                    url,
+                    headers={
+                        "Authorization": f"Bearer {d_key}",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "model": "qwen-plus",
+                        "temperature": 0.15,
+                        "messages": [
+                            {
+                                "role": "system",
+                                "content": "You are a precise bilingual translator for church deacon board meeting minutes.",
+                            },
+                            {"role": "user", "content": prompt},
+                        ],
+                    },
+                )
+                if resp.status_code >= 400:
+                    raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:200]}")
+                data = resp.json()
+                out = (
+                    (data.get("choices") or [{}])[0]
+                    .get("message", {})
+                    .get("content", "")
+                    .strip()
+                )
+                if out:
+                    return {"translation": out, "provider": "dashscope", "model": "qwen-plus"}
+                errors.append("Qwen-Plus 返回空内容")
+        except Exception as exc:
+            logger.warning("DashScope meeting translation failed: %s", exc)
+            errors.append(f"Qwen-Plus: {exc}")
+
+    raise RuntimeError("翻译会议纪要失败：" + "；".join(errors))
+
+
+async def api_meeting_translate(request: Request) -> JSONResponse:
+    """Translate edited meeting minutes into English (or Chinese) for bilingual sharing."""
+    if not is_authorized_host(request):
+        return JSONResponse({"error": "需要音控台本机访问或主持人口令登录"}, status_code=403)
+    try:
+        payload = await request.json()
+    except Exception:
+        return JSONResponse({"error": "无效的 JSON 请求"}, status_code=400)
+
+    text = str(payload.get("text") or "").strip()
+    if len(text) < 5:
+        return JSONResponse({"error": "请先生成或输入会议总结内容，再进行英文翻译。"}, status_code=400)
+
+    target_language = str(payload.get("target_language") or "en").strip().lower()
+    region = (
+        str(payload.get("dashscope_region") or "").strip()
+        or os.getenv("DASHSCOPE_REGION", "cn-beijing").strip()
+        or "cn-beijing"
+    )
+
+    try:
+        result = await translate_meeting_minutes(
+            text,
+            target_language=target_language,
+            gemini_api_key=str(payload.get("gemini_api_key") or ""),
+            dashscope_api_key=str(payload.get("dashscope_api_key") or ""),
+            dashscope_region=region,
+        )
+        return JSONResponse({"status": "ok", **result})
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except Exception as exc:
+        logger.exception("Meeting minutes translation failed: %s", exc)
+        return JSONResponse({"error": str(exc)}, status_code=502)
+
+
 routes = [
     Route("/", homepage),
     Route("/host", host_page),
@@ -3937,6 +4067,7 @@ routes = [
     Route("/api/system/update-status", api_system_update_status),
     Route("/api/system/update", api_system_update, methods=["POST"]),
     Route("/api/meeting/summarize", api_meeting_summarize, methods=["POST"]),
+    Route("/api/meeting/translate", api_meeting_translate, methods=["POST"]),
     Route("/api/qwen/webrtc-sdp", api_qwen_webrtc_sdp, methods=["POST"]),
     Route("/api/transcript/log", api_transcript_log, methods=["POST"]),
     Route("/api/scripture/fetch", api_scripture_fetch, methods=["POST"]),

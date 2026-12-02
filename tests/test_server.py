@@ -1305,6 +1305,9 @@ def test_deacon_meeting_minutes_prompt_and_summarize_endpoint(monkeypatch):
         'id="minutesCard"',
         'id="generateMinutesBtn"',
         'id="minutesEditor"',
+        'id="translateMinutesBtn"',
+        'id="minutesEnEditor"',
+        'id="rawTranscriptEditor"',
         'id="shareMinutesBtn"',
         'id="copyMinutesBtn"',
         'id="downloadMinutesBtn"',
@@ -1366,3 +1369,21 @@ def test_deacon_meeting_minutes_prompt_and_summarize_endpoint(monkeypatch):
     assert body["status"] == "ok"
     assert body["model"] == "gemini-2.5-flash"
     assert "修缮停车场灯具" in body["summary"]
+
+    # 5. /api/meeting/translate converts edited Chinese minutes into English cleanly
+    async def fake_translate(text, **kwargs):
+        assert "停车场" in text
+        assert kwargs["target_language"] == "en"
+        return {
+            "translation": "# Deacon Board Minutes\n## Action Items\n- [ ] Repair parking lot lights",
+            "provider": "gemini",
+            "model": "gemini-2.5-flash",
+        }
+
+    monkeypatch.setattr(server, "translate_meeting_minutes", fake_translate)
+    r_tr = client.post(
+        "/api/meeting/translate",
+        json={"text": "# 执事会纪要\n- [ ] 修缮停车场灯具", "target_language": "en"},
+    )
+    assert r_tr.status_code == 200
+    assert "Repair parking lot lights" in r_tr.json()["translation"]
