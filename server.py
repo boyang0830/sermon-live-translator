@@ -3568,6 +3568,16 @@ def _apply_zip_bytes_update(zip_bytes: bytes, base_dir: Path) -> int:
         tmp_path = Path(tmp)
         with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
             zf.extractall(tmp_path)
+            if os.name != "nt":
+                for info in zf.infolist():
+                    unix_mode = (info.external_attr >> 16) & 0o777
+                    if unix_mode:
+                        extracted = tmp_path / info.filename
+                        if extracted.exists() and not extracted.is_symlink():
+                            try:
+                                extracted.chmod(unix_mode)
+                            except OSError:
+                                pass
         roots = [p for p in tmp_path.iterdir() if p.is_dir()]
         src_root = roots[0] if len(roots) == 1 else tmp_path
         for item in src_root.iterdir():
@@ -3578,6 +3588,11 @@ def _apply_zip_bytes_update(zip_bytes: bytes, base_dir: Path) -> int:
                 shutil.copytree(item, dest, dirs_exist_ok=True)
             else:
                 shutil.copy2(item, dest)
+                if os.name != "nt" and dest.suffix in (".sh", ".command"):
+                    try:
+                        dest.chmod(dest.stat().st_mode | 0o755)
+                    except OSError:
+                        pass
             copied += 1
     return copied
 

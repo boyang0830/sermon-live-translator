@@ -275,7 +275,7 @@ CMD_HELPER="${INSTALL_DIR}/start-desktop.command"
 cat > "$CMD_HELPER" <<EOF
 #!/usr/bin/env bash
 cd "${INSTALL_DIR}"
-AUTO_OPEN=1 exec ./start.sh
+AUTO_OPEN=1 exec bash ./start.sh
 EOF
 chmod +x "$CMD_HELPER"
 

@@ -1167,6 +1167,7 @@ def test_qwen_cross_turn_and_punctuated_scripture_detection(monkeypatch):
 
 def test_onboarding_wizard_keys_and_one_click_updater(tmp_path, monkeypatch):
     import io
+    import os
     import zipfile
 
     fake_env = tmp_path / ".env"
@@ -1202,14 +1203,17 @@ def test_onboarding_wizard_keys_and_one_click_updater(tmp_path, monkeypatch):
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
         zf.writestr("sermon-live-translator-main/server.py", "# new-version\n")
+        zf.writestr("sermon-live-translator-main/start.sh", "#!/usr/bin/env bash\necho ok\n")
         zf.writestr("sermon-live-translator-main/.env", "SECRET=overwrite-attempt\n")
         zf.writestr("sermon-live-translator-main/logs/sermon.txt", "overwrite-log\n")
         zf.writestr("sermon-live-translator-main/static/new.js", "console.log(1);\n")
 
     copied = server._apply_zip_bytes_update(buf.getvalue(), app_dir)
-    assert copied >= 2
+    assert copied >= 3
     assert (app_dir / "server.py").read_text(encoding="utf-8") == "# new-version\n"
     assert (app_dir / "static" / "new.js").read_text(encoding="utf-8") == "console.log(1);\n"
+    if os.name != "nt":
+        assert os.access(app_dir / "start.sh", os.X_OK)
     assert (app_dir / ".env").read_text(encoding="utf-8") == "SECRET=keep-me\n"
     assert (app_dir / "logs" / "sermon.txt").read_text(encoding="utf-8") == "keep-log\n"
 
