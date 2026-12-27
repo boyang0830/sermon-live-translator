@@ -1,5 +1,5 @@
-import { Pcm24kPlayer } from "/static/audio-player.js?v=7";
-import { QwenWebRtcClient } from "/static/qwen-webrtc.js?v=5";
+import { Pcm24kPlayer } from "/static/audio-player.js?v=8";
+import { QwenWebRtcClient } from "/static/qwen-webrtc.js?v=6";
 
 const PREFS_KEY = "sermon_mobile_host_prefs_v3";
 const PREV_PREFS_KEY = "sermon_mobile_host_prefs_v2";

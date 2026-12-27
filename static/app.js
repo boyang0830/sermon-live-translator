@@ -1,5 +1,5 @@
-import { Pcm24kPlayer } from "/static/audio-player.js?v=5";
-import { QwenWebRtcClient } from "/static/qwen-webrtc.js?v=5";
+import { Pcm24kPlayer } from "/static/audio-player.js?v=8";
+import { QwenWebRtcClient } from "/static/qwen-webrtc.js?v=6";
 
 const STORAGE_KEY = "sermon_live_translator_prefs_v6";
 const PREV_STORAGE_KEY = "sermon_live_translator_prefs_v5";

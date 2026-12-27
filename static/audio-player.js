@@ -277,7 +277,7 @@ export class Pcm24kPlayer {
   }
 
   setVolume(value) {
-    this.volume = Math.max(0, Math.min(1.5, Number(value)));
+    this.volume = Math.max(0, Math.min(2.0, Number(value)));
     if (this.gainNode && !this.muted && this.ctx) {
       const now = this.ctx.currentTime;
       if (now > 0) {

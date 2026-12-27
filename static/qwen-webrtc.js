@@ -24,6 +24,8 @@ export class QwenWebRtcClient {
     this.localAnalyser = null;
     this.remoteAnalyserCtx = null;
     this.remoteAnalyser = null;
+    this.remoteOutputGain = null;
+    this._outputCtxSinkSynced = false;
     this.remoteBroadcastNode = null;
     this.remoteSilentGain = null;
     this._meterRaf = null;
@@ -515,10 +517,26 @@ export class QwenWebRtcClient {
       if (this.remoteAnalyserCtx.state === "suspended") {
         await this.remoteAnalyserCtx.resume().catch(() => {});
       }
+      this._outputCtxSinkSynced = !this.sinkId;
+      if (this.sinkId && typeof this.remoteAnalyserCtx.setSinkId === "function") {
+        try {
+          await this.remoteAnalyserCtx.setSinkId(this.sinkId);
+          this._outputCtxSinkSynced = true;
+        } catch (err) {
+          console.warn("WebRTC output AudioContext setSinkId fallback:", err);
+        }
+      }
       const src = this.remoteAnalyserCtx.createMediaStreamSource(stream);
       this.remoteAnalyser = this.remoteAnalyserCtx.createAnalyser();
       this.remoteAnalyser.fftSize = 512;
       src.connect(this.remoteAnalyser);
+
+      // GainNode boost path for >100% (up to 200%) volume since HTMLAudioElement.volume caps at 1.0
+      this.remoteOutputGain = this.remoteAnalyserCtx.createGain();
+      this.remoteOutputGain.gain.value = 0;
+      src.connect(this.remoteOutputGain);
+      this.remoteOutputGain.connect(this.remoteAnalyserCtx.destination);
+      this._applyOutputVolume();
 
       // Mode 2 broadcast tap: dedicated zero-resample worklet (cache-busted URL)
       if (typeof this.cb.onRemotePcm === "function" && this.remoteAnalyserCtx.audioWorklet) {
@@ -641,28 +659,65 @@ export class QwenWebRtcClient {
     }
   }
 
-  setVolume(value) {
-    this.volume = Math.max(0, Math.min(1.5, Number(value)));
-    if (this.remoteAudio) {
-      this.remoteAudio.volume = this.muted ? 0 : Math.min(1, this.volume);
+  _applyOutputVolume() {
+    const useWebAudioBoost =
+      !this.muted &&
+      this.volume > 1.0 &&
+      Boolean(this.remoteOutputGain && this.remoteAnalyserCtx) &&
+      (!this.sinkId || this._outputCtxSinkSynced);
+
+    if (this.remoteOutputGain && this.remoteAnalyserCtx) {
+      const gainTarget = useWebAudioBoost ? this.volume : 0;
+      const now = this.remoteAnalyserCtx.currentTime;
+      if (now > 0) {
+        this.remoteOutputGain.gain.cancelScheduledValues(now);
+        this.remoteOutputGain.gain.setTargetAtTime(gainTarget, now, 0.015);
+      } else {
+        this.remoteOutputGain.gain.value = gainTarget;
+      }
     }
+
+    if (this.remoteAudio) {
+      this.remoteAudio.muted = false;
+      this.remoteAudio.volume = this.muted || useWebAudioBoost ? 0 : Math.min(1, this.volume);
+    }
+  }
+
+  setVolume(value) {
+    this.volume = Math.max(0, Math.min(2.0, Number(value)));
+    if (
+      this.volume > 1.0 &&
+      this.remoteAnalyserCtx &&
+      this.remoteAnalyserCtx.state === "suspended"
+    ) {
+      this.remoteAnalyserCtx.resume().catch(() => {});
+    }
+    this._applyOutputVolume();
   }
 
   setMuted(muted) {
     this.muted = Boolean(muted);
-    if (this.remoteAudio) {
-      this.remoteAudio.muted = false;
-      this.remoteAudio.volume = this.muted ? 0 : Math.min(1, this.volume);
-    }
+    this._applyOutputVolume();
   }
 
   async setOutputDevice(deviceId) {
     this.sinkId = deviceId || "";
+    this._outputCtxSinkSynced = !this.sinkId;
+    let changed = false;
     if (this.remoteAudio && typeof this.remoteAudio.setSinkId === "function") {
       await this.remoteAudio.setSinkId(this.sinkId);
-      return true;
+      changed = true;
     }
-    return false;
+    if (this.remoteAnalyserCtx && typeof this.remoteAnalyserCtx.setSinkId === "function") {
+      try {
+        await this.remoteAnalyserCtx.setSinkId(this.sinkId);
+        this._outputCtxSinkSynced = true;
+      } catch (err) {
+        console.warn("WebRTC output AudioContext setSinkId fallback:", err);
+      }
+    }
+    this._applyOutputVolume();
+    return changed;
   }
 
   async stop() {
@@ -720,6 +775,15 @@ export class QwenWebRtcClient {
       }
       this.remoteBroadcastNode = null;
     }
+    if (this.remoteOutputGain) {
+      try {
+        this.remoteOutputGain.disconnect();
+      } catch {
+        // Ignore
+      }
+      this.remoteOutputGain = null;
+    }
+    this._outputCtxSinkSynced = false;
     if (this.remoteSilentGain) {
       try {
         this.remoteSilentGain.disconnect();
