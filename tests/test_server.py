@@ -1404,3 +1404,102 @@ def test_deacon_meeting_minutes_prompt_and_summarize_endpoint(monkeypatch):
     )
     assert r_tr.status_code == 200
     assert "Repair parking lot lights" in r_tr.json()["translation"]
+
+
+def test_scripture_card_auto_clears_after_inactivity_and_resets_on_new_card(monkeypatch):
+    import time
+
+    assert server.BroadcastHub.SCRIPTURE_AUTO_CLEAR_SECONDS == 60.0
+
+    monkeypatch.setattr(server.broadcast_hub, "SCRIPTURE_AUTO_CLEAR_SECONDS", 0.4)
+    server.broadcast_hub.room_pin = ""
+    server.broadcast_hub.public_url = ""
+    client = TestClient(server.app)
+
+    preloaded = (
+        "Romans 8:1 There is therefore now no condemnation for those who are in Christ Jesus.\n"
+        "John 3:16 For God so loved the world, that he gave his only Son."
+    )
+
+    def wait_for_type(ws, target_type):
+        for _ in range(10):
+            m = ws.receive_json()
+            if m.get("type") == target_type:
+                return m
+        raise AssertionError(f"Did not receive {target_type}")
+
+    with client.websocket_connect("/ws/broadcast") as sb_ws:
+        assert sb_ws.receive_json()["type"] == "listener_count"
+        sb_ws.send_json(
+            {
+                "type": "broadcast_start",
+                "model": "qwen3.8-livetranslate-flash-realtime",
+                "direction": "zh-en",
+                "transport": "webrtc",
+                "bible_version": "ESV",
+                "scripture_passage": preloaded,
+                "scripture_auto_detect": True,
+            }
+        )
+
+        with client.websocket_connect("/ws/listen") as phone1:
+            w1 = phone1.receive_json()
+            assert w1["type"] == "welcome"
+            assert w1["active_scripture"] is None
+
+            # 1. Trigger first scripture card (Romans 8:1)
+            sb_ws.send_json(
+                {
+                    "type": "input_transcript_replace",
+                    "turn_id": 1,
+                    "text": "请翻开罗马书第八章第一节",
+                    "stash": "",
+                }
+            )
+            sb_card1 = wait_for_type(sb_ws, "scripture_card")
+            ph_card1 = wait_for_type(phone1, "scripture_card")
+            assert sb_card1["reference"] == "Romans 8:1"
+            assert sb_card1["auto_clear_ms"] == 400
+            assert ph_card1["reference"] == "Romans 8:1"
+            assert ph_card1["auto_clear_ms"] == 400
+
+            # 2. Wait ~0.20s and trigger a NEW scripture card (John 3:16) -> resets countdown!
+            time.sleep(0.20)
+            sb_ws.send_json(
+                {
+                    "type": "input_transcript_replace",
+                    "turn_id": 2,
+                    "text": "再看约翰福音三章十六节",
+                    "stash": "",
+                }
+            )
+            sb_card2 = wait_for_type(sb_ws, "scripture_card")
+            ph_card2 = wait_for_type(phone1, "scripture_card")
+            assert sb_card2["reference"] == "John 3:16"
+            assert ph_card2["reference"] == "John 3:16"
+
+            # 3. Pass card 1's original 0.40s mark (~0.24s after card 2): card 2 must STILL be active
+            time.sleep(0.24)
+            assert server.broadcast_hub.active_scripture is not None
+            assert server.broadcast_hub.active_scripture["reference"] == "John 3:16"
+
+            # Late-joining listener gets remaining auto_clear_ms (<= 400)
+            with client.websocket_connect("/ws/listen") as phone2:
+                w2 = phone2.receive_json()
+                assert w2["type"] == "welcome"
+                assert w2["active_scripture"]["reference"] == "John 3:16"
+                assert 1 <= w2["active_scripture"]["auto_clear_ms"] <= 400
+
+            # 4. No new scripture arrives -> card 2 auto-clears across soundbooth & listeners
+            sb_clear = wait_for_type(sb_ws, "scripture_clear")
+            ph_clear = wait_for_type(phone1, "scripture_clear")
+            assert sb_clear["type"] == "scripture_clear"
+            assert ph_clear["type"] == "scripture_clear"
+            assert server.broadcast_hub.active_scripture is None
+
+            # 5. Late-joining listener after auto-clear receives active_scripture=None
+            with client.websocket_connect("/ws/listen") as phone3:
+                w3 = phone3.receive_json()
+                assert w3["type"] == "welcome"
+                assert w3["active_scripture"] is None
+

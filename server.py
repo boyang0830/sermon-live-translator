@@ -983,6 +983,7 @@ class BroadcastHub:
     AUDIO_CODEC_PCM16_SR = 3
     AUDIO_CODEC_ULAW_SR = 4
     PCM_LOSSLESS_MAX_LISTENERS = 25
+    SCRIPTURE_AUTO_CLEAR_SECONDS = 60.0
 
     def __init__(self) -> None:
         self._soundbooth: dict[WebSocket, bool] = {}  # ws -> wants_raw_audio
@@ -1008,6 +1009,10 @@ class BroadcastHub:
         self.scripture_resolver = ScriptureResolver()
         self.scripture_auto_detect: bool = True
         self.active_scripture: dict[str, Any] | None = None
+        self._active_scripture_key: str | None = None
+        self._active_scripture_expires_at: float | None = None
+        self._scripture_seq: int = 0
+        self._scripture_auto_clear_task: asyncio.Task[None] | None = None
         self._last_scripture_emit: dict[str, float] = {}
         self._scripture_tasks: set[asyncio.Task[None]] = set()
 
@@ -1067,7 +1072,17 @@ class BroadcastHub:
         payload = self._session_state_payload()
         payload["type"] = "welcome"
         payload["history"] = list(self._history)
-        payload["active_scripture"] = self.active_scripture
+        active_scripture = self.active_scripture
+        if active_scripture is not None and self._active_scripture_expires_at is not None:
+            remaining = self._active_scripture_expires_at - time.monotonic()
+            if remaining <= 0:
+                active_scripture = None
+            else:
+                active_scripture = {
+                    **active_scripture,
+                    "auto_clear_ms": max(1, int(round(remaining * 1000))),
+                }
+        payload["active_scripture"] = active_scripture
         return payload
 
     def build_status_snapshot(
@@ -1176,13 +1191,55 @@ class BroadcastHub:
             bible_version, scripture_passage, direction=direction
         )
 
+    def _cancel_scripture_auto_clear(self) -> None:
+        task = self._scripture_auto_clear_task
+        self._scripture_auto_clear_task = None
+        if task is not None and not task.done():
+            try:
+                current = asyncio.current_task()
+            except RuntimeError:
+                current = None
+            if task is not current:
+                task.cancel()
+
+    def _schedule_scripture_auto_clear(self, seq: int) -> None:
+        self._cancel_scripture_auto_clear()
+        timeout = float(self.SCRIPTURE_AUTO_CLEAR_SECONDS)
+        if timeout <= 0:
+            self._active_scripture_expires_at = None
+            return
+        self._active_scripture_expires_at = time.monotonic() + timeout
+
+        async def _auto_clear() -> None:
+            try:
+                await asyncio.sleep(timeout)
+                if self._scripture_seq != seq or self.active_scripture is None:
+                    return
+                logger.info(
+                    "Auto-clearing scripture card after %.1fs without new scripture",
+                    timeout,
+                )
+                await self.clear_scripture()
+            except asyncio.CancelledError:
+                return
+
+        try:
+            self._scripture_auto_clear_task = asyncio.create_task(_auto_clear())
+        except RuntimeError:
+            self._scripture_auto_clear_task = None
+
     async def clear_scripture(self) -> None:
+        self._scripture_seq += 1
+        self._cancel_scripture_auto_clear()
         self.active_scripture = None
+        self._active_scripture_key = None
+        self._active_scripture_expires_at = None
         payload = {"type": "scripture_clear"}
         await self._broadcast_to_soundbooth_json(payload)
         await self._broadcast_to_listeners_json(payload)
 
     async def _resolve_and_emit_scripture(self, ref: BibleReference) -> None:
+        session_id = self.session_id
         card = await self.scripture_resolver.resolve_for_live_card(ref)
         if not card:
             logger.info(
@@ -1191,14 +1248,24 @@ class BroadcastHub:
                 self.direction,
             )
             return
+        if self.session_id != session_id:
+            return
         logger.info(
             "Emitting live scripture card: %s (%s, source=%s)",
             card.get("reference"),
             card.get("version"),
             card.get("source"),
         )
+        self._scripture_seq += 1
+        seq = self._scripture_seq
         self.active_scripture = card
+        self._active_scripture_key = ref.query_ref
+        self._schedule_scripture_auto_clear(seq)
         payload = {"type": "scripture_card", **card}
+        if self.SCRIPTURE_AUTO_CLEAR_SECONDS > 0:
+            payload["auto_clear_ms"] = max(
+                1, int(round(float(self.SCRIPTURE_AUTO_CLEAR_SECONDS) * 1000))
+            )
         await self._broadcast_to_soundbooth_json(payload)
         await self._broadcast_to_listeners_json(payload)
 
@@ -1255,6 +1322,8 @@ class BroadcastHub:
 
         latest_ref = refs[-1]
         dedup_key = latest_ref.query_ref
+        if self._active_scripture_key == dedup_key:
+            return
         last_ts = self._last_scripture_emit.get(dedup_key, 0.0)
         if now - last_ts < 12.0:
             return
@@ -1282,7 +1351,11 @@ class BroadcastHub:
         self.transport = transport
         self.active_turn_id = None
         self.active_source_ws = source_ws
+        self._scripture_seq += 1
+        self._cancel_scripture_auto_clear()
         self.active_scripture = None
+        self._active_scripture_key = None
+        self._active_scripture_expires_at = None
         self._last_scripture_emit.clear()
         self._history.clear()
         self._history_by_turn.clear()

@@ -128,6 +128,7 @@ const state = {
   reconnectTimer: null,
   pingTimer: null,
   pongWatchdogTimer: null,
+  scriptureAutoClearTimer: null,
   reconnectAttempt: 0,
   wakeLock: null,
 
@@ -296,7 +297,11 @@ function showNotice(text, kind = "warning") {
   el.noticeBanner.className = `notice-banner${kind === "info" ? " info" : ""}`;
 }
 
+const SCRIPTURE_AUTO_CLEAR_MS = 60_000;
+
 function renderScriptureCard(card) {
+  clearTimeout(state.scriptureAutoClearTimer);
+  state.scriptureAutoClearTimer = null;
   if (!el.scriptureCard) return;
   if (!card || !card.text) {
     el.scriptureCard.classList.add("hidden");
@@ -306,6 +311,12 @@ function renderScriptureCard(card) {
   el.scriptureVer.textContent = card.version || "ESV";
   el.scriptureText.textContent = card.text || "";
   el.scriptureCard.classList.remove("hidden");
+
+  const rawMs = Number(card.auto_clear_ms);
+  const autoClearMs = Number.isFinite(rawMs) && rawMs > 0 ? rawMs : SCRIPTURE_AUTO_CLEAR_MS;
+  state.scriptureAutoClearTimer = setTimeout(() => {
+    renderScriptureCard(null);
+  }, autoClearMs);
 }
 
 function updateAudioPromptUI() {

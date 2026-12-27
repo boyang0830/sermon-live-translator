@@ -154,6 +154,7 @@ const state = {
   ws: null,
   broadcastWs: null,
   broadcastPollTimer: null,
+  scriptureAutoClearTimer: null,
   broadcastInfo: {
     listenerCount: 0,
     effectiveListenUrl: "",
@@ -1383,7 +1384,11 @@ async function saveBroadcastSettings() {
   }
 }
 
+const SCRIPTURE_AUTO_CLEAR_MS = 60_000;
+
 function renderScriptureCard(card) {
+  clearTimeout(state.scriptureAutoClearTimer);
+  state.scriptureAutoClearTimer = null;
   if (!card || !card.text) {
     el.scriptureCard?.classList.add("hidden");
     el.fsScriptureCard?.classList.add("hidden");
@@ -1400,6 +1405,12 @@ function renderScriptureCard(card) {
   if (el.fsScriptureVer) el.fsScriptureVer.textContent = ver;
   if (el.fsScriptureText) el.fsScriptureText.textContent = card.text;
   el.fsScriptureCard?.classList.remove("hidden");
+
+  const rawMs = Number(card.auto_clear_ms);
+  const autoClearMs = Number.isFinite(rawMs) && rawMs > 0 ? rawMs : SCRIPTURE_AUTO_CLEAR_MS;
+  state.scriptureAutoClearTimer = setTimeout(() => {
+    renderScriptureCard(null);
+  }, autoClearMs);
 }
 
 function mergePreloadScripture(existingText, incomingBlock) {

@@ -128,6 +128,7 @@ const state = {
   startedAtMs: null,
   pollHandle: null,
   toastTimer: null,
+  scriptureAutoClearTimer: null,
 
   listenUrl: `${window.location.origin}/listen`,
   roomPin: "",
@@ -187,7 +188,11 @@ function savePrefs() {
   }
 }
 
+const SCRIPTURE_AUTO_CLEAR_MS = 60_000;
+
 function renderHostScriptureCard(card) {
+  clearTimeout(state.scriptureAutoClearTimer);
+  state.scriptureAutoClearTimer = null;
   if (!el.hostScriptureCard) return;
   if (!card || !card.text) {
     el.hostScriptureCard.classList.add("hidden");
@@ -197,6 +202,12 @@ function renderHostScriptureCard(card) {
   el.hostScriptureVer.textContent = card.version || "ESV";
   el.hostScriptureText.textContent = card.text || "";
   el.hostScriptureCard.classList.remove("hidden");
+
+  const rawMs = Number(card.auto_clear_ms);
+  const autoClearMs = Number.isFinite(rawMs) && rawMs > 0 ? rawMs : SCRIPTURE_AUTO_CLEAR_MS;
+  state.scriptureAutoClearTimer = setTimeout(() => {
+    renderHostScriptureCard(null);
+  }, autoClearMs);
 }
 
 function showAlert(msg, kind = "error") {
