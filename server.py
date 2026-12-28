@@ -3773,22 +3773,147 @@ async def api_system_update(request: Request) -> JSONResponse:
     )
 
 
-def build_meeting_summary_prompt(
+MEETING_SINGLE_PASS_MAX_CHARS = 28000
+MEETING_CHUNK_MAX_CHARS = 22000
+MEETING_CHUNK_OVERLAP_LINES = 4
+MEETING_TRANSLATE_CHUNK_MAX_CHARS = 20000
+_CJK_CHAR_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+_LATIN_CHAR_RE = re.compile(r"[A-Za-z]")
+_TIME_PREFIX_RE = re.compile(r"^(\[\d{1,2}:\d{2}(?::\d{2})?\]\s*)(.*)$")
+
+
+def compact_meeting_transcript(transcript: str, language: str = "zh") -> str:
+    """
+    Remove redundant bilingual duplication (`[HH:MM] source  ||  target`) before AI summarization
+    so 3-4 hour meetings keep 100% of spoken content at ~30% of the raw character footprint.
+    """
+    lang = (language or "zh").strip().lower()
+    raw = (transcript or "").strip()
+    if not raw:
+        return ""
+
+    out_lines: list[str] = []
+    for raw_line in raw.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if "||" not in line:
+            out_lines.append(line)
+            continue
+
+        prefix = ""
+        body = line
+        m = _TIME_PREFIX_RE.match(line)
+        if m:
+            prefix, body = m.group(1), m.group(2)
+
+        parts = [p.strip() for p in body.split("||", 1)]
+        left = parts[0] if len(parts) > 0 else ""
+        right = parts[1] if len(parts) > 1 else ""
+        if not left or not right:
+            out_lines.append(f"{prefix}{left or right}")
+            continue
+        if left.lower() == right.lower():
+            out_lines.append(f"{prefix}{left}")
+            continue
+
+        if lang == "bilingual":
+            out_lines.append(line)
+            continue
+
+        left_cjk = len(_CJK_CHAR_RE.findall(left))
+        right_cjk = len(_CJK_CHAR_RE.findall(right))
+        if lang == "zh":
+            if left_cjk > 0 and right_cjk == 0:
+                chosen = left
+            elif right_cjk > 0 and left_cjk == 0:
+                chosen = right
+            elif left_cjk > 0 and right_cjk > 0:
+                chosen = left if left_cjk >= right_cjk else right
+            else:
+                # English-only turn during a Chinese meeting: preserve original utterance
+                chosen = left
+            out_lines.append(f"{prefix}{chosen}")
+        elif lang == "en":
+            left_latin = len(_LATIN_CHAR_RE.findall(left))
+            right_latin = len(_LATIN_CHAR_RE.findall(right))
+            if right_latin > 0 and right_cjk == 0 and left_cjk > 0:
+                chosen = right
+            elif left_latin > 0 and left_cjk == 0 and right_cjk > 0:
+                chosen = left
+            elif right_latin > left_latin:
+                chosen = right
+            else:
+                chosen = left
+            out_lines.append(f"{prefix}{chosen}")
+        else:
+            out_lines.append(line)
+
+    return "\n".join(out_lines)
+
+
+def split_transcript_into_chunks(
     transcript: str,
     *,
-    language: str = "bilingual",
+    max_chars: int = MEETING_CHUNK_MAX_CHARS,
+    overlap_lines: int = MEETING_CHUNK_OVERLAP_LINES,
+) -> list[str]:
+    """Split a long meeting transcript cleanly along line boundaries with slight overlap."""
+    text = (transcript or "").strip()
+    if not text:
+        return []
+    limit = max(1000, int(max_chars))
+    if len(text) <= limit:
+        return [text]
+
+    raw_lines = [ln for ln in text.splitlines() if ln.strip()]
+    # Expand any single overlong line (e.g. unformatted pasted paragraph) without losing chars
+    lines: list[str] = []
+    for ln in raw_lines:
+        if len(ln) <= limit:
+            lines.append(ln)
+        else:
+            start = 0
+            while start < len(ln):
+                lines.append(ln[start : start + limit])
+                start += limit
+
+    chunks: list[str] = []
+    idx = 0
+    n = len(lines)
+    safe_overlap = max(0, int(overlap_lines))
+    while idx < n:
+        cur: list[str] = []
+        cur_len = 0
+        start_idx = idx
+        while idx < n:
+            ln = lines[idx]
+            add_len = len(ln) + (1 if cur else 0)
+            if cur and cur_len + add_len > limit:
+                break
+            cur.append(ln)
+            cur_len += add_len
+            idx += 1
+        chunks.append("\n".join(cur))
+        if idx >= n:
+            break
+        if safe_overlap > 0 and idx - start_idx > safe_overlap:
+            idx = idx - safe_overlap
+    return chunks
+
+
+def _meeting_language_template(
+    language: str,
     meeting_title: str = "",
     meeting_date: str = "",
-    context: str = "",
-) -> str:
-    """Build a structured, church-deacon-board-ready meeting minutes & action items prompt."""
+) -> tuple[str, str]:
+    """Return (lang_instruction, template_block) for meeting minutes prompts."""
     lang = (language or "bilingual").strip().lower()
     if lang not in ("bilingual", "zh", "en"):
         lang = "bilingual"
 
     date_str = (meeting_date or "").strip() or datetime.date.today().isoformat()
     title_str = (meeting_title or "").strip() or "执事会会议纪要"
-    ctx_str = (context or "").strip()
 
     if lang == "zh":
         lang_instruction = (
@@ -3853,23 +3978,107 @@ Action Items:
 待办事项 / Action Items:
 - 【负责人 / Owner】中文待办事项 / English action item（时间节点 / Due if mentioned）"""
 
+    return lang_instruction, template_block
+
+
+def build_meeting_summary_prompt(
+    transcript: str,
+    *,
+    language: str = "bilingual",
+    meeting_title: str = "",
+    meeting_date: str = "",
+    context: str = "",
+) -> str:
+    """Build a structured, church-deacon-board-ready meeting minutes & action items prompt."""
+    lang_instruction, template_block = _meeting_language_template(
+        language, meeting_title=meeting_title, meeting_date=meeting_date
+    )
+    ctx_str = (context or "").strip()
     ctx_section = f"\n会议背景/参与者/术语参考：\n{ctx_str}\n" if ctx_str else ""
-    trimmed_transcript = (transcript or "").strip()[-60000:]
+    clean_transcript = (transcript or "").strip()
 
     return (
         "你是一位专业、严谨的教会执事会会议记录同工（Church Deacon Board Secretary）。\n"
         "以下是实时同传过程中记录的会议文字记录（可能包含口语重复、少量语音识别错别字或中英双语片段）。\n"
-        "请仔细阅读并提炼出简洁清晰、实用易读的教会执事会会议纪要与待办事项。\n\n"
+        "请仔细阅读并提炼出简洁清晰、完整无遗漏、实用易读的教会执事会会议纪要与待办事项。\n\n"
         "重要原则：\n"
         "1. 严格忠实于会议记录，绝不编造未提及的人名、出席名单、数字、金额、日期或决议。\n"
-        "2. 自动合并零碎重复的口语发言，按议题自然归类编号（1. 2. 3. ...），同一大议题下的多个要点可用 1) 2) 和 • 层次展开。\n"
-        "3. 保留真实称呼（如 XX牧师 / XX弟兄 / XX姊妹 / Pastor / Brother / Sister）及关键细节，并在文末简明汇总待办事项与负责人。\n"
+        "2. 完整覆盖从会议开始到结束的全部议题，不要遗漏前段或中段的讨论内容；自动合并零碎重复的口语发言，按议题自然归类编号（1. 2. 3. ...），同一大议题下的多个要点可用 1) 2) 和 • 层次展开。\n"
+        "3. 保留真实称呼（如 XX牧师 / XX弟兄 / XX姊妹 / Pastor / Brother / Sister）及关键细节（金额、预算、比例、日期、地点、决议），并在文末简明汇总全部待办事项与负责人。\n"
         "4. 使用干净的纯文本排版，不要输出 `#`、`##`、`**` 等 Markdown 标记符号。\n"
         f"5. {lang_instruction}\n"
         f"{ctx_section}\n"
         f"{template_block}\n\n"
         "=== 会议原始记录 ===\n"
-        f"{trimmed_transcript}\n"
+        f"{clean_transcript}\n"
+    )
+
+
+def build_meeting_chunk_prompt(
+    chunk_text: str,
+    *,
+    chunk_index: int,
+    total_chunks: int,
+    language: str = "zh",
+    context: str = "",
+) -> str:
+    """Stage-1 (Map) prompt: faithfully extract EVERY topic, number, decision, and action item from one segment."""
+    lang = (language or "zh").strip().lower()
+    ctx_str = (context or "").strip()
+    ctx_section = f"\n会议背景/参与者/术语参考：\n{ctx_str}\n" if ctx_str else ""
+    output_lang = "English" if lang == "en" else "简体中文"
+
+    return (
+        f"你是一位严谨的教会执事会会议记录同工。当前是一场长会议的第 {chunk_index}/{total_chunks} 段原始记录。\n"
+        f"请用【{output_lang}】完整、忠实地整理本段中出现的所有实质信息（供下一步汇总整场会议纪要使用，宁可详尽，切勿遗漏）。\n\n"
+        "整理要求：\n"
+        "1. 列出本段提到的出席/请假/线上/记录人信息（如本段未提及则跳过）。\n"
+        "2. 按讨论顺序逐条记录本段的每一个议题与要点，完整保留：人名与称呼（牧师/弟兄/姊妹）、具体数字/金额/预算、日期/时间/地点、不同意见、最终共识或表决决议。\n"
+        "3. 单独列出本段出现的所有待办事项、负责人与截止时间。\n"
+        "4. 仅去除口语重复和无意义语气词，绝不编造，也不要省略任何一个实质议题。\n"
+        "5. 使用纯文本排版，不要使用 Markdown 符号（# / **）。\n"
+        f"{ctx_section}\n"
+        f"=== 第 {chunk_index}/{total_chunks} 段会议记录 ===\n"
+        f"{(chunk_text or '').strip()}\n"
+    )
+
+
+def build_meeting_merge_prompt(
+    chunk_summaries: list[str],
+    *,
+    language: str = "zh",
+    meeting_title: str = "",
+    meeting_date: str = "",
+    context: str = "",
+) -> str:
+    """Stage-2 (Reduce) prompt: merge all chronological segment notes into one complete Deacon Meeting Minutes."""
+    lang_instruction, template_block = _meeting_language_template(
+        language, meeting_title=meeting_title, meeting_date=meeting_date
+    )
+    ctx_str = (context or "").strip()
+    ctx_section = f"\n会议背景/参与者/术语参考：\n{ctx_str}\n" if ctx_str else ""
+    total = len(chunk_summaries)
+    joined_segments = "\n\n".join(
+        f"--- 第 {i}/{total} 段整理要点 ---\n{seg.strip()}"
+        for i, seg in enumerate(chunk_summaries, start=1)
+        if seg and seg.strip()
+    )
+
+    return (
+        f"你是一位专业、严谨的教会执事会会议记录同工（Church Deacon Board Secretary）。\n"
+        f"本次会议较长，已按时间顺序完整切分为 {total} 段并逐段提取了全部讨论要点。\n"
+        "请将以下各段要点完整合并为一份条理清晰、结构统一的最终教会执事会会议纪要与待办事项。\n\n"
+        "合并要求：\n"
+        "1. 【严禁遗漏】必须完整保留第 1 段到最后一段的每一个实质议题、具体数字/金额、日期安排、共识决议与待办事项，不可因为内容较多而删减前段或中段议题。\n"
+        "2. 【跨段去重与归并】若同一议题跨越多段（或因分段边界产生少量重复），请自然合并到同一编号下并保持时间逻辑清晰，不重复罗列。\n"
+        "3. 汇总所有段落中提到的现场出席、线上出席、请假/缺席与记录人信息；未提及的字段留空，绝不编造。\n"
+        "4. 在文末汇总整场会议的全部待办事项（去重后逐条列出负责人与时间节点）。\n"
+        "5. 使用干净的纯文本排版，不要输出 `#`、`##`、`**` 等 Markdown 标记符号。\n"
+        f"6. {lang_instruction}\n"
+        f"{ctx_section}\n"
+        f"{template_block}\n\n"
+        "=== 全程分段要点 ===\n"
+        f"{joined_segments}\n"
     )
 
 
@@ -3880,7 +4089,13 @@ GEMINI_TEXT_MODELS: tuple[str, ...] = (
 )
 
 
-async def _call_gemini_text(api_key: str, prompt: str, *, temperature: float = 0.2) -> tuple[str, str]:
+async def _call_gemini_text(
+    api_key: str,
+    prompt: str,
+    *,
+    temperature: float = 0.2,
+    max_output_tokens: int = 8192,
+) -> tuple[str, str]:
     """Call current Gemini text models with automatic fallback across available model aliases."""
     client = genai.Client(api_key=api_key)
     last_err: Exception | None = None
@@ -3889,7 +4104,10 @@ async def _call_gemini_text(api_key: str, prompt: str, *, temperature: float = 0
             resp = await client.aio.models.generate_content(
                 model=model_name,
                 contents=prompt,
-                config=types.GenerateContentConfig(temperature=temperature),
+                config=types.GenerateContentConfig(
+                    temperature=temperature,
+                    max_output_tokens=max_output_tokens,
+                ),
             )
             text = (getattr(resp, "text", None) or "").strip()
             if text:
@@ -3900,26 +4118,18 @@ async def _call_gemini_text(api_key: str, prompt: str, *, temperature: float = 0
     raise RuntimeError(str(last_err) if last_err else "Gemini 返回空内容")
 
 
-async def generate_meeting_summary(
-    transcript: str,
+async def _call_text_llm(
+    prompt: str,
     *,
-    language: str = "bilingual",
-    meeting_title: str = "",
-    meeting_date: str = "",
-    context: str = "",
+    system_role: str,
+    temperature: float = 0.2,
+    max_output_tokens: int = 8192,
     gemini_api_key: str = "",
     dashscope_api_key: str = "",
     dashscope_region: str = "cn-beijing",
-) -> dict[str, str]:
-    """Generate structured meeting minutes using current Gemini Flash or DashScope Qwen-Plus."""
-    prompt = build_meeting_summary_prompt(
-        transcript,
-        language=language,
-        meeting_title=meeting_title,
-        meeting_date=meeting_date,
-        context=context,
-    )
-
+    timeout_seconds: float = 90.0,
+) -> tuple[str, str, str]:
+    """Call Gemini Flash (primary) or DashScope Qwen-Plus (fallback), returning (text, provider, model)."""
     g_key = (gemini_api_key or os.getenv("GEMINI_API_KEY", "")).strip()
     if g_key == "your_google_ai_studio_api_key_here":
         g_key = ""
@@ -3928,26 +4138,29 @@ async def generate_meeting_summary(
         d_key = ""
 
     if not g_key and not d_key:
-        raise ValueError("未检测到 GEMINI_API_KEY 或 DASHSCOPE_API_KEY，无法生成 AI 会议总结。")
+        raise ValueError("未检测到 GEMINI_API_KEY 或 DASHSCOPE_API_KEY，无法调用 AI 文本模型。")
 
     errors: list[str] = []
 
-    # 1. Try current Google Gemini Flash models first when configured
     if g_key:
         try:
-            text, used_model = await _call_gemini_text(g_key, prompt, temperature=0.2)
-            return {"summary": text, "provider": "gemini", "model": used_model}
+            text, used_model = await _call_gemini_text(
+                g_key,
+                prompt,
+                temperature=temperature,
+                max_output_tokens=max_output_tokens,
+            )
+            return text, "gemini", used_model
         except Exception as exc:
-            logger.warning("Gemini meeting summary failed: %s", exc)
+            logger.warning("Gemini text generation failed: %s", exc)
             errors.append(f"Gemini: {exc}")
 
-    # 2. Fallback (or primary if only DashScope key exists): DashScope Qwen-Plus
     if d_key:
         reg_key = dashscope_region if dashscope_region in DASHSCOPE_REGIONS else "cn-beijing"
         base_host = DASHSCOPE_REGIONS[reg_key]["default_host"]
         url = f"https://{base_host}/compatible-mode/v1/chat/completions"
         try:
-            async with httpx.AsyncClient(timeout=45.0) as http_client:
+            async with httpx.AsyncClient(timeout=timeout_seconds) as http_client:
                 resp = await http_client.post(
                     url,
                     headers={
@@ -3956,12 +4169,10 @@ async def generate_meeting_summary(
                     },
                     json={
                         "model": "qwen-plus",
-                        "temperature": 0.2,
+                        "temperature": temperature,
+                        "max_tokens": max_output_tokens,
                         "messages": [
-                            {
-                                "role": "system",
-                                "content": "You are a concise, accurate bilingual church deacon board meeting secretary.",
-                            },
+                            {"role": "system", "content": system_role},
                             {"role": "user", "content": prompt},
                         ],
                     },
@@ -3976,13 +4187,158 @@ async def generate_meeting_summary(
                     .strip()
                 )
                 if text:
-                    return {"summary": text, "provider": "dashscope", "model": "qwen-plus"}
+                    return text, "dashscope", "qwen-plus"
                 errors.append("Qwen-Plus 返回空内容")
         except Exception as exc:
-            logger.warning("DashScope meeting summary failed: %s", exc)
+            logger.warning("DashScope text generation failed: %s", exc)
             errors.append(f"Qwen-Plus: {exc}")
 
-    raise RuntimeError("生成会议总结失败：" + "；".join(errors))
+    raise RuntimeError("AI 生成失败：" + "；".join(errors))
+
+
+async def generate_meeting_summary(
+    transcript: str,
+    *,
+    language: str = "bilingual",
+    meeting_title: str = "",
+    meeting_date: str = "",
+    context: str = "",
+    gemini_api_key: str = "",
+    dashscope_api_key: str = "",
+    dashscope_region: str = "cn-beijing",
+) -> dict[str, Any]:
+    """
+    Generate structured meeting minutes using current Gemini Flash or DashScope Qwen-Plus.
+    Automatically compacts bilingual redundancy and switches to Map-Reduce chunked summarization
+    for long meetings (e.g., 3-4+ hours) so zero early/middle topics are silently truncated.
+    """
+    compacted = compact_meeting_transcript(transcript, language=language)
+    if not compacted:
+        compacted = (transcript or "").strip()
+
+    system_role = "You are a concise, accurate bilingual church deacon board meeting secretary."
+
+    if len(compacted) <= MEETING_SINGLE_PASS_MAX_CHARS:
+        prompt = build_meeting_summary_prompt(
+            compacted,
+            language=language,
+            meeting_title=meeting_title,
+            meeting_date=meeting_date,
+            context=context,
+        )
+        text, provider, used_model = await _call_text_llm(
+            prompt,
+            system_role=system_role,
+            temperature=0.2,
+            max_output_tokens=8192,
+            gemini_api_key=gemini_api_key,
+            dashscope_api_key=dashscope_api_key,
+            dashscope_region=dashscope_region,
+            timeout_seconds=90.0,
+        )
+        return {
+            "summary": text,
+            "provider": provider,
+            "model": used_model,
+            "chunk_count": 1,
+        }
+
+    # Long meeting (e.g., 2-6 hours): Map-Reduce chunked summarization with bounded concurrency
+    chunks = split_transcript_into_chunks(
+        compacted,
+        max_chars=MEETING_CHUNK_MAX_CHARS,
+        overlap_lines=MEETING_CHUNK_OVERLAP_LINES,
+    )
+    total_chunks = len(chunks)
+    logger.info(
+        "Long meeting transcript (%d raw chars -> %d compacted chars): running %d-chunk Map-Reduce summary",
+        len(transcript or ""),
+        len(compacted),
+        total_chunks,
+    )
+
+    sem = asyncio.Semaphore(3)
+
+    async def _summarize_one_chunk(idx: int, chunk_body: str) -> str:
+        chunk_prompt = build_meeting_chunk_prompt(
+            chunk_body,
+            chunk_index=idx,
+            total_chunks=total_chunks,
+            language=language,
+            context=context,
+        )
+        async with sem:
+            seg_text, _, _ = await _call_text_llm(
+                chunk_prompt,
+                system_role=system_role,
+                temperature=0.15,
+                max_output_tokens=4096,
+                gemini_api_key=gemini_api_key,
+                dashscope_api_key=dashscope_api_key,
+                dashscope_region=dashscope_region,
+                timeout_seconds=90.0,
+            )
+            return seg_text
+
+    chunk_notes = list(
+        await asyncio.gather(
+            *(_summarize_one_chunk(i, body) for i, body in enumerate(chunks, start=1))
+        )
+    )
+
+    # Hierarchical reduce if an ultra-long meeting (e.g. 8+ hours) produces very long intermediate notes
+    while sum(len(s) for s in chunk_notes) > MEETING_SINGLE_PASS_MAX_CHARS and len(chunk_notes) > 2:
+        grouped_notes: list[str] = []
+        group_size = 3
+        for g_start in range(0, len(chunk_notes), group_size):
+            batch = chunk_notes[g_start : g_start + group_size]
+            if len(batch) == 1:
+                grouped_notes.append(batch[0])
+                continue
+            combined_batch = "\n\n".join(batch)
+            group_prompt = build_meeting_chunk_prompt(
+                combined_batch,
+                chunk_index=(g_start // group_size) + 1,
+                total_chunks=(len(chunk_notes) + group_size - 1) // group_size,
+                language=language,
+                context=context,
+            )
+            merged_part, _, _ = await _call_text_llm(
+                group_prompt,
+                system_role=system_role,
+                temperature=0.15,
+                max_output_tokens=6144,
+                gemini_api_key=gemini_api_key,
+                dashscope_api_key=dashscope_api_key,
+                dashscope_region=dashscope_region,
+                timeout_seconds=90.0,
+            )
+            grouped_notes.append(merged_part)
+        chunk_notes = grouped_notes
+
+    merge_prompt = build_meeting_merge_prompt(
+        chunk_notes,
+        language=language,
+        meeting_title=meeting_title,
+        meeting_date=meeting_date,
+        context=context,
+    )
+    final_text, provider, used_model = await _call_text_llm(
+        merge_prompt,
+        system_role=system_role,
+        temperature=0.2,
+        max_output_tokens=8192,
+        gemini_api_key=gemini_api_key,
+        dashscope_api_key=dashscope_api_key,
+        dashscope_region=dashscope_region,
+        timeout_seconds=120.0,
+    )
+    return {
+        "summary": final_text,
+        "provider": provider,
+        "model": used_model,
+        "chunk_count": total_chunks,
+    }
 
 
 async def api_meeting_summarize(request: Request) -> JSONResponse:
@@ -4040,83 +4396,57 @@ async def translate_meeting_minutes(
 ) -> dict[str, str]:
     """Translate edited church deacon board meeting minutes faithfully (default: ZH -> EN)."""
     tgt = (target_language or "en").strip().lower()
-    if tgt == "zh":
-        prompt = (
-            "请将以下教会执事会会议纪要准确、自然地翻译为【简体中文】。\n"
-            "严格保留原有的纯文本排版结构（标题、日期、现场出席/线上出席/请假缺席/记录人、编号 1. 2. 及子项 1) 2) / •、待办事项）、"
-            "教会称呼（牧师/弟兄/姊妹）、人名、金额、日期与全部决议细节，不要遗漏或编造，不要输出 Markdown 符号（# / **）、多余说明或代码块围栏：\n\n"
-            f"{text.strip()[:30000]}"
-        )
-    else:
-        prompt = (
+    clean_text = (text or "").strip()
+    system_role = "You are a precise bilingual translator for church deacon board meeting minutes."
+
+    def _build_translate_prompt(segment: str) -> str:
+        if tgt == "zh":
+            return (
+                "请将以下教会执事会会议纪要准确、自然地翻译为【简体中文】。\n"
+                "严格保留原有的纯文本排版结构（标题、日期、现场出席/线上出席/请假缺席/记录人、编号 1. 2. 及子项 1) 2) / •、待办事项）、"
+                "教会称呼（牧师/弟兄/姊妹）、人名、金额、日期与全部决议细节，不要遗漏或编造，不要输出 Markdown 符号（# / **）、多余说明或代码块围栏：\n\n"
+                f"{segment}"
+            )
+        return (
             "Translate the following church deacon board meeting minutes faithfully into clear, concise, natural church American English.\n"
             "Use clean plain-text Deacon Meeting Minutes conventions (e.g., 'Deacon Meeting Minutes', 'In-person Attendee:', "
             "'Zoom Attendee:', 'Absentee:', 'Recorder:', 'Action Items:', and natural church titles like Pastor / Brother / Sister).\n"
             "Strictly preserve all numbering (1., 2., 1), 2), •), names, amounts, dates, and decisions. "
             "Do not omit or invent any details, and do not add Markdown symbols (#, **), commentary, or code fences:\n\n"
-            f"{text.strip()[:30000]}"
+            f"{segment}"
         )
 
-    g_key = (gemini_api_key or os.getenv("GEMINI_API_KEY", "")).strip()
-    if g_key == "your_google_ai_studio_api_key_here":
-        g_key = ""
-    d_key = (dashscope_api_key or os.getenv("DASHSCOPE_API_KEY", "")).strip()
-    if d_key == "your_dashscope_api_key_here":
-        d_key = ""
+    segments = (
+        split_transcript_into_chunks(
+            clean_text,
+            max_chars=MEETING_TRANSLATE_CHUNK_MAX_CHARS,
+            overlap_lines=0,
+        )
+        if len(clean_text) > MEETING_TRANSLATE_CHUNK_MAX_CHARS
+        else [clean_text]
+    )
 
-    if not g_key and not d_key:
-        raise ValueError("未检测到 GEMINI_API_KEY 或 DASHSCOPE_API_KEY，无法翻译会议纪要。")
+    translated_parts: list[str] = []
+    used_provider = "gemini"
+    used_model = ""
+    for seg in segments:
+        out, used_provider, used_model = await _call_text_llm(
+            _build_translate_prompt(seg),
+            system_role=system_role,
+            temperature=0.15,
+            max_output_tokens=8192,
+            gemini_api_key=gemini_api_key,
+            dashscope_api_key=dashscope_api_key,
+            dashscope_region=dashscope_region,
+            timeout_seconds=90.0,
+        )
+        translated_parts.append(out)
 
-    errors: list[str] = []
-    if g_key:
-        try:
-            out, used_model = await _call_gemini_text(g_key, prompt, temperature=0.15)
-            return {"translation": out, "provider": "gemini", "model": used_model}
-        except Exception as exc:
-            logger.warning("Gemini meeting translation failed: %s", exc)
-            errors.append(f"Gemini: {exc}")
-
-    if d_key:
-        reg_key = dashscope_region if dashscope_region in DASHSCOPE_REGIONS else "cn-beijing"
-        base_host = DASHSCOPE_REGIONS[reg_key]["default_host"]
-        url = f"https://{base_host}/compatible-mode/v1/chat/completions"
-        try:
-            async with httpx.AsyncClient(timeout=45.0) as http_client:
-                resp = await http_client.post(
-                    url,
-                    headers={
-                        "Authorization": f"Bearer {d_key}",
-                        "Content-Type": "application/json",
-                    },
-                    json={
-                        "model": "qwen-plus",
-                        "temperature": 0.15,
-                        "messages": [
-                            {
-                                "role": "system",
-                                "content": "You are a precise bilingual translator for church deacon board meeting minutes.",
-                            },
-                            {"role": "user", "content": prompt},
-                        ],
-                    },
-                )
-                if resp.status_code >= 400:
-                    raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:200]}")
-                data = resp.json()
-                out = (
-                    (data.get("choices") or [{}])[0]
-                    .get("message", {})
-                    .get("content", "")
-                    .strip()
-                )
-                if out:
-                    return {"translation": out, "provider": "dashscope", "model": "qwen-plus"}
-                errors.append("Qwen-Plus 返回空内容")
-        except Exception as exc:
-            logger.warning("DashScope meeting translation failed: %s", exc)
-            errors.append(f"Qwen-Plus: {exc}")
-
-    raise RuntimeError("翻译会议纪要失败：" + "；".join(errors))
+    return {
+        "translation": "\n\n".join(translated_parts).strip(),
+        "provider": used_provider,
+        "model": used_model,
+    }
 
 
 async def api_meeting_translate(request: Request) -> JSONResponse:

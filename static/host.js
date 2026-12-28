@@ -142,6 +142,8 @@ const state = {
   meetingTurnOrder: [],
   rawTranscriptEdited: false,
   meetingSaveTimer: null,
+  rawEditorSyncTimer: null,
+  storageQuotaWarned: false,
 };
 
 const player = new Pcm24kPlayer({
@@ -480,6 +482,19 @@ function flashButtonDone(btn, doneLabel, durationMs = 1600, restoreLabel = null)
   }, durationMs);
 }
 
+function scheduleRawEditorSync() {
+  if (!el.rawTranscriptEditor || state.rawTranscriptEdited || !el.rawTranscriptDetails?.open) {
+    return;
+  }
+  if (state.rawEditorSyncTimer) return;
+  state.rawEditorSyncTimer = setTimeout(() => {
+    state.rawEditorSyncTimer = null;
+    if (el.rawTranscriptEditor && !state.rawTranscriptEdited && el.rawTranscriptDetails?.open) {
+      el.rawTranscriptEditor.value = buildFormattedRawTranscript();
+    }
+  }, 500);
+}
+
 function updateTranscriptBadge() {
   const n = state.meetingTurnOrder.length;
   const editTag = state.rawTranscriptEdited ? "（已手动修改）" : "";
@@ -489,15 +504,17 @@ function updateTranscriptBadge() {
   if (el.rawTranscriptSummary) {
     el.rawTranscriptSummary.textContent = `✏️ 查看 / 修改会议原记录（${n} 句${editTag} · 可先改字再让 AI 总结）`;
   }
-  if (el.rawTranscriptEditor && !state.rawTranscriptEdited) {
-    el.rawTranscriptEditor.value = buildFormattedRawTranscript();
-  }
+  scheduleRawEditorSync();
 }
 
 function getActiveRawTranscript() {
-  const editorVal = (el.rawTranscriptEditor?.value || "").trim();
-  if (editorVal) return editorVal;
-  return buildFormattedRawTranscript();
+  if (state.rawTranscriptEdited) {
+    const editorVal = (el.rawTranscriptEditor?.value || "").trim();
+    if (editorVal) return editorVal;
+  }
+  const built = buildFormattedRawTranscript();
+  if (built) return built;
+  return (el.rawTranscriptEditor?.value || "").trim();
 }
 
 function scheduleSaveMeetingDraft() {
@@ -518,6 +535,7 @@ function saveMeetingDraftNow() {
       MEETING_STORAGE_KEY,
       JSON.stringify({
         date: todayIsoDate(),
+        sessionGen: state.sessionGen,
         title: el.meetingTitleInput?.value || "",
         language: el.minutesLangSelect?.value || "zh",
         minutes: el.minutesEditor?.value || "",
@@ -527,8 +545,12 @@ function saveMeetingDraftNow() {
         turns,
       })
     );
+    state.storageQuotaWarned = false;
   } catch {
-    // Ignore storage quota errors
+    if (!state.storageQuotaWarned) {
+      state.storageQuotaWarned = true;
+      showToast("本机浏览器缓存已满，当前记录仍保存在内存中，请勿刷新页面并及时生成总结", true, 4500);
+    }
   }
 }
 
@@ -556,11 +578,16 @@ function loadMeetingDraft() {
       el.minutesEnEditor.value = saved.minutesEn;
       el.minutesEnSection?.classList.remove("hidden");
     }
+    let maxGen = Number(saved.sessionGen) || 0;
     if (Array.isArray(saved.turns)) {
       state.meetingTurns.clear();
       state.meetingTurnOrder = [];
       for (const item of saved.turns) {
         if (!item || !item.key) continue;
+        const parsedGen = Number(String(item.key).split(":")[0]);
+        if (Number.isFinite(parsedGen) && parsedGen > maxGen) {
+          maxGen = parsedGen;
+        }
         state.meetingTurns.set(item.key, {
           time: item.time || "",
           source: item.source || "",
@@ -569,6 +596,8 @@ function loadMeetingDraft() {
         state.meetingTurnOrder.push(item.key);
       }
     }
+    // Preserve highest sessionGen so page reloads/reconnects NEVER overwrite earlier meeting turns
+    state.sessionGen = Math.max(state.sessionGen, maxGen);
     state.rawTranscriptEdited = Boolean(saved.rawTranscriptEdited && saved.editedRawTranscript);
     if (el.rawTranscriptEditor && state.rawTranscriptEdited) {
       el.rawTranscriptEditor.value = saved.editedRawTranscript;
@@ -597,9 +626,7 @@ function recordMeetingTurn(turnId, field, text, append = false) {
   } else {
     rec[field] = clean;
   }
-  if (el.rawTranscriptEditor && !state.rawTranscriptEdited) {
-    el.rawTranscriptEditor.value = buildFormattedRawTranscript();
-  }
+  scheduleRawEditorSync();
   scheduleSaveMeetingDraft();
 }
 
@@ -681,10 +708,13 @@ async function handleGenerateMinutes() {
     btn.disabled = true;
     btn.textContent = "⏳ 整理纪要中...";
   }
+  const isLongMeeting = rawTranscript.length > 28000;
   if (el.minutesStatusHint) {
-    el.minutesStatusHint.textContent = state.rawTranscriptEdited
-      ? "正在根据你修改后的会议记录提炼总结与待办事项..."
-      : `正在根据已记录的 ${state.meetingTurnOrder.length} 句发言提炼会议总结与待办事项...`;
+    el.minutesStatusHint.textContent = isLongMeeting
+      ? `会议记录较长（约 ${Math.round(rawTranscript.length / 1000)}k 字），正在自动分段完整提炼全部议题与待办，请稍候...`
+      : state.rawTranscriptEdited
+        ? "正在根据你修改后的会议记录提炼总结与待办事项..."
+        : `正在根据已记录的 ${state.meetingTurnOrder.length} 句发言提炼会议总结与待办事项...`;
   }
   showAlert("");
   const prog = startTaskProgress(
@@ -692,7 +722,7 @@ async function handleGenerateMinutes() {
     el.generateProgressFill,
     el.generateProgressPct,
     el.generateProgressLabel,
-    "正在整理会议总结与待办..."
+    isLongMeeting ? "长会议分段完整汇总中..." : "正在整理会议总结与待办..."
   );
 
   let succeeded = false;
@@ -727,7 +757,9 @@ async function handleGenerateMinutes() {
     succeeded = true;
     prog.succeed("✅ 纪要整理完成！");
     if (el.minutesStatusHint) {
-      el.minutesStatusHint.textContent = `✅ 纪要整理完成（${data.model || "AI"}），点文本框可直接修改，再点下方按钮复制中文版、翻译英文或分享中英合集。`;
+      const chunkNote =
+        Number(data.chunk_count) > 1 ? `已分 ${data.chunk_count} 段完整汇总全会 · ` : "";
+      el.minutesStatusHint.textContent = `✅ 纪要整理完成（${chunkNote}${data.model || "AI"}），点文本框可直接修改，再点下方按钮复制中文版、翻译英文或分享中英合集。`;
     }
     flashButtonDone(btn, "✅ 整理完成", 1600, origGenLabel);
     showToast("✅ 会议总结与待办整理完成！");
@@ -1697,6 +1729,11 @@ async function init() {
   el.minutesEnEditor?.addEventListener("input", scheduleSaveMeetingDraft);
   el.meetingTitleInput?.addEventListener("input", scheduleSaveMeetingDraft);
   el.minutesLangSelect?.addEventListener("change", saveMeetingDraftNow);
+  el.rawTranscriptDetails?.addEventListener("toggle", () => {
+    if (el.rawTranscriptDetails.open && !state.rawTranscriptEdited && el.rawTranscriptEditor) {
+      el.rawTranscriptEditor.value = buildFormattedRawTranscript();
+    }
+  });
   el.transcriptCountBadge?.addEventListener("click", () => {
     if (!el.rawTranscriptDetails) return;
     el.rawTranscriptDetails.open = !el.rawTranscriptDetails.open;

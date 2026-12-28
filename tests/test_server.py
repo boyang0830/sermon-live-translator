@@ -1507,3 +1507,113 @@ def test_scripture_card_auto_clears_after_inactivity_and_resets_on_new_card(monk
                 assert w3["type"] == "welcome"
                 assert w3["active_scripture"] is None
 
+
+def test_long_meeting_bilingual_compaction_and_map_reduce_summary(monkeypatch):
+    import asyncio
+
+    # 1. Bilingual compaction keeps Chinese original for zh summary while preserving English-only turns
+    raw_bilingual = "\n".join(
+        [
+            "[19:00] 牧师分享教会年度预算五千美元  ||  Pastor shared the church annual budget of $5,000.",
+            "[19:02] English speaker confirms parking lot schedule  ||  English speaker confirms parking lot schedule",
+            "[19:03] Brother John asks about youth camp date.",
+            "[19:05] 预算通过  ||  Budget approved",
+        ]
+    )
+    zh_compact = server.compact_meeting_transcript(raw_bilingual, language="zh")
+    assert "牧师分享教会年度预算五千美元" in zh_compact
+    assert "Pastor shared" not in zh_compact
+    assert "English speaker confirms parking lot schedule" in zh_compact
+    assert "Brother John asks about youth camp date." in zh_compact
+    assert "预算通过" in zh_compact
+    assert "||" not in zh_compact
+
+    en_compact = server.compact_meeting_transcript(raw_bilingual, language="en")
+    assert "Pastor shared the church annual budget" in en_compact
+    assert "牧师分享" not in en_compact
+
+    bi_compact = server.compact_meeting_transcript(raw_bilingual, language="bilingual")
+    assert "||" in bi_compact
+
+    # 2. Chunk splitter preserves 100% of early, middle, and late lines with overlap
+    lines = [f"[19:{i % 60:02d}] 第{i}句会议发言内容：讨论教会事工与财务细节。" for i in range(120)]
+    chunks = server.split_transcript_into_chunks("\n".join(lines), max_chars=1200, overlap_lines=2)
+    assert len(chunks) >= 3
+    assert "第0句会议发言内容" in chunks[0]
+    assert "第119句会议发言内容" in chunks[-1]
+
+    # 3. Map-Reduce summarization on a simulated 3.5-hour meeting preserves early, middle, and late topics
+    monkeypatch.setattr(server, "MEETING_SINGLE_PASS_MAX_CHARS", 1800)
+    monkeypatch.setattr(server, "MEETING_CHUNK_MAX_CHARS", 1200)
+
+    early_block = "[19:05] 张牧师：第一项议题，停车场修缮预算5000美元  ||  Pastor Zhang: Item 1, parking lot budget $5,000.\n"
+    filler_1 = "\n".join(
+        f"[19:{10 + (i % 45):02d}] 弟兄姊妹继续讨论第一小时教会行政安排细节第{i}条  ||  Detailed English translation filler {i}."
+        for i in range(45)
+    )
+    middle_block = "\n[20:45] 李执事：第二项议题，儿童主日学搬迁至B201教室  ||  Deacon Li: Item 2, Sunday school moves to B201.\n"
+    filler_2 = "\n".join(
+        f"[21:{i % 55:02d}] 同工讨论中段牧养与团契跟进事项第{i}条  ||  More English translation filler {i}."
+        for i in range(45)
+    )
+    late_block = "\n[22:25] 王姊妹：最后议题，下月15日举行受洗礼  ||  Sister Wang: Final item, baptism service on the 15th."
+
+    long_transcript = early_block + filler_1 + middle_block + filler_2 + late_block
+
+    seen_prompts: list[str] = []
+
+    async def fake_call_text_llm(prompt, **kwargs):
+        seen_prompts.append(prompt)
+        if "全程分段要点" in prompt:
+            # Stage 2 (Merge): verify ALL three time periods made it into the final merge prompt
+            assert "停车场修缮预算5000美元" in prompt
+            assert "儿童主日学搬迁至B201教室" in prompt
+            assert "下月15日举行受洗礼" in prompt
+            return (
+                "执事会会议纪要\n1. 停车场修缮预算5000美元\n2. 儿童主日学搬迁至B201教室\n3. 下月15日举行受洗礼",
+                "gemini",
+                "gemini-3.5-flash-lite",
+            )
+        # Stage 1 (Map): echo key markers found in this segment
+        found = []
+        for marker in ("停车场修缮预算5000美元", "儿童主日学搬迁至B201教室", "下月15日举行受洗礼"):
+            if marker in prompt:
+                found.append(marker)
+        return ("本段要点：" + "；".join(found or ["常规行政讨论"])), "gemini", "gemini-3.5-flash-lite"
+
+    monkeypatch.setattr(server, "_call_text_llm", fake_call_text_llm)
+
+    res = asyncio.run(
+        server.generate_meeting_summary(
+            long_transcript,
+            language="zh",
+            meeting_title="执事会3.5小时长会",
+            meeting_date="2026-12-27",
+        )
+    )
+    assert res["chunk_count"] >= 3
+    assert len(seen_prompts) == res["chunk_count"] + 1  # N map calls + 1 merge call
+    assert "停车场修缮预算5000美元" in res["summary"]
+    assert "儿童主日学搬迁至B201教室" in res["summary"]
+    assert "下月15日举行受洗礼" in res["summary"]
+
+    # 4. Long meeting minutes translation splits cleanly without truncating the tail
+    monkeypatch.setattr(server, "MEETING_TRANSLATE_CHUNK_MAX_CHARS", 1200)
+    long_minutes = "\n".join(
+        [f"{i}. 议题{i}：详细讨论内容与具体决议安排。" for i in range(1, 90)]
+        + ["90. 最后议题：年度感恩聚餐安排。"]
+    )
+    tr_calls: list[str] = []
+
+    async def fake_translate_llm(prompt, **kwargs):
+        tr_calls.append(prompt)
+        return f"EN_PART_{len(tr_calls)}", "gemini", "gemini-3.5-flash-lite"
+
+    monkeypatch.setattr(server, "_call_text_llm", fake_translate_llm)
+    tr_res = asyncio.run(server.translate_meeting_minutes(long_minutes, target_language="en"))
+    assert len(tr_calls) >= 2
+    assert "年度感恩聚餐安排" in tr_calls[-1]
+    assert "EN_PART_1" in tr_res["translation"]
+    assert f"EN_PART_{len(tr_calls)}" in tr_res["translation"]
+
+
