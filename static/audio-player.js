@@ -63,6 +63,7 @@ export class Pcm24kPlayer {
     maxBufferSeconds = 12.0,
     turnClearHoldMs = 950,
     enableKeepAlive = false,
+    audioSessionType = "playback",
   } = {}) {
     this.sampleRate = 24000;
     this.ctx = null;
@@ -76,6 +77,7 @@ export class Pcm24kPlayer {
     this.maxBufferSeconds = maxBufferSeconds;
     this.turnClearHoldMs = turnClearHoldMs;
     this.enableKeepAlive = Boolean(enableKeepAlive);
+    this.audioSessionType = audioSessionType;
 
     // Background / lock-screen keepalive <audio> for iOS Safari & Android Chrome
     this._keepAliveAudio = null;
@@ -114,10 +116,18 @@ export class Pcm24kPlayer {
   }
 
   _activatePlaybackAudioSession() {
-    // Official Safari 17+ Web AudioSession API: plays Web Audio even with iPhone silent switch ON
-    if (typeof navigator !== "undefined" && navigator.audioSession) {
+    // Official Safari 17+ Web AudioSession API: plays Web Audio even with iPhone silent switch ON.
+    // On capture/host pages use "play-and-record" so iOS never rejects getUserMedia with
+    // "AudioSession category is not compatible with audio capture."
+    if (typeof navigator !== "undefined" && navigator.audioSession && this.audioSessionType) {
       try {
-        navigator.audioSession.type = "playback";
+        if (
+          this.audioSessionType === "playback" &&
+          navigator.audioSession.type === "play-and-record"
+        ) {
+          return;
+        }
+        navigator.audioSession.type = this.audioSessionType;
       } catch {
         // Ignore on browsers where audioSession is read-only
       }

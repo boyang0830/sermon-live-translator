@@ -1,4 +1,4 @@
-import { Pcm24kPlayer } from "/static/audio-player.js?v=8";
+import { Pcm24kPlayer } from "/static/audio-player.js?v=9";
 
 const PREFS_KEY = "sermon_listener_prefs_v2";
 const PIN_SESSION_KEY = "sermon_listener_pin";

@@ -104,6 +104,17 @@ export class QwenWebRtcClient {
     if (options.inputDeviceId) {
       audioConstraints.deviceId = { exact: options.inputDeviceId };
     }
+    if (typeof navigator !== "undefined" && navigator.audioSession) {
+      try {
+        navigator.audioSession.type = "play-and-record";
+      } catch {
+        try {
+          navigator.audioSession.type = "auto";
+        } catch {
+          // Ignore
+        }
+      }
+    }
     this.localStream = await navigator.mediaDevices.getUserMedia({
       audio: audioConstraints,
       video: false,

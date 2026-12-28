@@ -1,5 +1,5 @@
-import { Pcm24kPlayer } from "/static/audio-player.js?v=8";
-import { QwenWebRtcClient } from "/static/qwen-webrtc.js?v=6";
+import { Pcm24kPlayer } from "/static/audio-player.js?v=9";
+import { QwenWebRtcClient } from "/static/qwen-webrtc.js?v=7";
 
 const PREFS_KEY = "sermon_mobile_host_prefs_v4";
 const PREV_PREFS_KEY = "sermon_mobile_host_prefs_v3";
@@ -150,7 +150,24 @@ const player = new Pcm24kPlayer({
   lookaheadSeconds: 0.35,
   maxBufferSeconds: 12.0,
   enableKeepAlive: true,
+  audioSessionType: "play-and-record",
 });
+
+function ensureCaptureAudioSession() {
+  // iOS Safari 17+ / iOS Chrome (WKWebView) rejects getUserMedia when navigator.audioSession.type
+  // is "playback" (e.g., after visiting /listen or using audio playback). Switch to "play-and-record"
+  // (falling back to "auto") before opening the microphone.
+  if (typeof navigator === "undefined" || !navigator.audioSession) return;
+  try {
+    navigator.audioSession.type = "play-and-record";
+  } catch {
+    try {
+      navigator.audioSession.type = "auto";
+    } catch {
+      // Ignore on browsers where audioSession is read-only
+    }
+  }
+}
 
 function loadPrefs() {
   try {
@@ -1074,12 +1091,15 @@ async function startMicCapture() {
     throw new Error("当前浏览器环境不支持麦克风 API（请确认网址是 https:// 开头，且用 Safari 或 Chrome 打开）");
   }
 
+  ensureCaptureAudioSession();
+
   // Create AudioContext SYNCHRONOUSLY inside user tap before any await (critical for iOS Safari/Chrome!)
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
   const ctx = new AudioCtx();
   const resumePromise = ctx.state === "suspended" ? ctx.resume().catch(() => {}) : null;
 
   await stopMicCapture();
+  ensureCaptureAudioSession();
 
   let stream;
   try {
@@ -1097,6 +1117,14 @@ async function startMicCapture() {
     if (firstErr && firstErr.name === "NotAllowedError") {
       await ctx.close().catch(() => {});
       throw new Error("麦克风权限被拒绝，请在浏览器地址栏或手机设置中允许本网站使用麦克风");
+    }
+    // If iOS AudioSession was still in "playback", force "auto" and retry capture
+    if (typeof navigator !== "undefined" && navigator.audioSession) {
+      try {
+        navigator.audioSession.type = "auto";
+      } catch {
+        // Ignore
+      }
     }
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
@@ -1682,6 +1710,7 @@ async function loadAuthorizedWorkspace() {
 }
 
 async function init() {
+  ensureCaptureAudioSession();
   // Bind events
   el.dirZhEnBtn.addEventListener("click", () => setDirection("zh-en"));
   el.dirEnZhBtn.addEventListener("click", () => setDirection("en-zh"));
@@ -1817,8 +1846,11 @@ async function init() {
   });
 
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && state.running) {
-      requestWakeLock();
+    if (document.visibilityState === "visible") {
+      ensureCaptureAudioSession();
+      if (state.running) {
+        requestWakeLock();
+      }
     }
   });
 

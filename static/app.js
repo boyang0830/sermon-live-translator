@@ -1,5 +1,5 @@
-import { Pcm24kPlayer } from "/static/audio-player.js?v=8";
-import { QwenWebRtcClient } from "/static/qwen-webrtc.js?v=6";
+import { Pcm24kPlayer } from "/static/audio-player.js?v=9";
+import { QwenWebRtcClient } from "/static/qwen-webrtc.js?v=7";
 
 const STORAGE_KEY = "sermon_live_translator_prefs_v7";
 const PREV_STORAGE_KEY = "sermon_live_translator_prefs_v6";
@@ -200,6 +200,7 @@ const state = {
 };
 
 state.player = new Pcm24kPlayer({
+  audioSessionType: "play-and-record",
   onActiveTurnChange: (turnId) => {
     setSpeakingTurn(turnId);
   },
@@ -1122,6 +1123,17 @@ async function startAudioCapture() {
     audioConstraints.deviceId = { exact: el.inputDeviceSelect.value };
   }
 
+  if (typeof navigator !== "undefined" && navigator.audioSession) {
+    try {
+      navigator.audioSession.type = "play-and-record";
+    } catch {
+      try {
+        navigator.audioSession.type = "auto";
+      } catch {
+        // Ignore
+      }
+    }
+  }
   state.mediaStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
   await refreshAudioDevices(false);
 
