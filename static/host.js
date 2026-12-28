@@ -1,8 +1,8 @@
 import { Pcm24kPlayer } from "/static/audio-player.js?v=8";
 import { QwenWebRtcClient } from "/static/qwen-webrtc.js?v=6";
 
-const PREFS_KEY = "sermon_mobile_host_prefs_v3";
-const PREV_PREFS_KEY = "sermon_mobile_host_prefs_v2";
+const PREFS_KEY = "sermon_mobile_host_prefs_v4";
+const PREV_PREFS_KEY = "sermon_mobile_host_prefs_v3";
 const MEETING_STORAGE_KEY = "sermon_mobile_host_meeting_v1";
 const FALLBACK_BIBLE_VERSIONS = [
   { id: "NIV", label: "NIV · New International Version" },
@@ -158,12 +158,12 @@ function loadPrefs() {
     if (raw) return JSON.parse(raw);
     const prevRaw =
       localStorage.getItem(PREV_PREFS_KEY) ||
+      localStorage.getItem("sermon_mobile_host_prefs_v2") ||
       localStorage.getItem("sermon_mobile_host_prefs_v1");
     if (prevRaw) {
       const prev = JSON.parse(prevRaw);
-      // Migrate preferences while applying new defaults: 执事会/会议 + Qwen3.8
+      // Migrate preferences while applying new default model: Gemini 3.5 Live Translate
       delete prev.model;
-      delete prev.sceneMode;
       return prev;
     }
     return {};
@@ -1631,23 +1631,23 @@ async function loadAuthorizedWorkspace() {
     const opt = document.createElement("option");
     opt.value = m.id;
     // Concise mobile labels so Chrome never widens the dropdown past narrow phone viewports
-    if (m.id === "qwen3.8-livetranslate-flash-realtime") {
-      opt.textContent = "Qwen3.8（默认 · 阿里百炼）";
-    } else if (m.id === "gemini-3.5-live-translate-preview") {
-      opt.textContent = "Gemini 3.5（Google Live）";
+    if (m.id === "gemini-3.5-live-translate-preview") {
+      opt.textContent = "Gemini 3.5（默认 · Google Live）";
+    } else if (m.id === "qwen3.8-livetranslate-flash-realtime") {
+      opt.textContent = "Qwen3.8（阿里百炼）";
     } else {
       opt.textContent = m.label;
     }
     el.modelSelect.appendChild(opt);
   }
   const validIds = new Set((cfg.models || []).map((m) => m.id));
-  // Mobile /host defaults to Qwen3.8 (falls back to Gemini only if DashScope key is absent)
+  // Mobile /host defaults to Gemini 3.5 (falls back to Qwen3.8 only if Gemini key is absent)
   const smartDefault =
-    validIds.has("qwen3.8-livetranslate-flash-realtime") &&
-    (cfg.has_env_dashscope_key || !cfg.has_env_gemini_key)
-      ? "qwen3.8-livetranslate-flash-realtime"
-      : validIds.has("gemini-3.5-live-translate-preview")
-        ? "gemini-3.5-live-translate-preview"
+    validIds.has("gemini-3.5-live-translate-preview") &&
+    (cfg.has_env_gemini_key || !cfg.has_env_dashscope_key)
+      ? "gemini-3.5-live-translate-preview"
+      : validIds.has("qwen3.8-livetranslate-flash-realtime")
+        ? "qwen3.8-livetranslate-flash-realtime"
         : cfg.default_model;
   el.modelSelect.value =
     prefs.model && validIds.has(prefs.model) ? prefs.model : smartDefault;

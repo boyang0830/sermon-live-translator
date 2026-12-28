@@ -15,15 +15,15 @@ def test_health_and_config_endpoints():
     res_cfg = client.get("/api/config")
     assert res_cfg.status_code == 200
     data = res_cfg.json()
-    assert data["default_model"] == "qwen3.8-livetranslate-flash-realtime"
+    assert data["default_model"] == "gemini-3.5-live-translate-preview"
     assert data["default_direction"] == "zh-en"
     assert data["default_dashscope_region"] == "cn-beijing"
     assert "Christian church sermon" in data["default_rules"]
 
     model_ids = [m["id"] for m in data["models"]]
     assert model_ids == [
-        "qwen3.8-livetranslate-flash-realtime",
         "gemini-3.5-live-translate-preview",
+        "qwen3.8-livetranslate-flash-realtime",
     ]
     assert data["defaults"]["qwen_voice_mode"] == "clone_once"
     voice_ids = [v["id"] for v in data["qwen_voice_modes"]]

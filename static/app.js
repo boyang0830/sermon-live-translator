@@ -1,8 +1,8 @@
 import { Pcm24kPlayer } from "/static/audio-player.js?v=8";
 import { QwenWebRtcClient } from "/static/qwen-webrtc.js?v=6";
 
-const STORAGE_KEY = "sermon_live_translator_prefs_v6";
-const PREV_STORAGE_KEY = "sermon_live_translator_prefs_v5";
+const STORAGE_KEY = "sermon_live_translator_prefs_v7";
+const PREV_STORAGE_KEY = "sermon_live_translator_prefs_v6";
 const DEFAULT_SPLIT_PCT = 68;
 const MIN_SPLIT_PCT = 25;
 const MAX_SPLIT_PCT = 85;
@@ -348,11 +348,13 @@ function loadPrefs() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) return JSON.parse(raw);
-    // Migrate previous prefs while letting new default real-time voice cloning take effect
-    const prevRaw = localStorage.getItem(PREV_STORAGE_KEY);
+    // Migrate previous prefs while letting new default Gemini 3.5 model take effect
+    const prevRaw =
+      localStorage.getItem(PREV_STORAGE_KEY) ||
+      localStorage.getItem("sermon_live_translator_prefs_v5");
     if (prevRaw) {
       const prev = JSON.parse(prevRaw);
-      delete prev.qwenVoiceMode;
+      delete prev.model;
       return prev;
     }
     return {};
@@ -507,11 +509,11 @@ async function handleSaveOnboardingKeys() {
     }
 
     // Smart-select the model matching the key the user just configured
-    if (gemKey && !dashKey) {
+    if (gemKey) {
       el.modelSelect.value = "gemini-3.5-live-translate-preview";
-    } else if (dashKey && !wsId && !state.serverConfig?.has_env_workspace_id) {
+    } else if (dashKey) {
       el.modelSelect.value = "qwen3.8-livetranslate-flash-realtime";
-      if (el.qwenTransportSelect) {
+      if (!wsId && !state.serverConfig?.has_env_workspace_id && el.qwenTransportSelect) {
         el.qwenTransportSelect.value = "websocket";
       }
     }

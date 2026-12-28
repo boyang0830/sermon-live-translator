@@ -2,8 +2,8 @@
 Sermon Live Translator — Local Soundbooth Server (Mode 1)
 Real-time bidirectional Mandarin Chinese <-> American English speech-to-speech
 church sermon interpreter supporting:
-  - Alibaba Cloud Model Studio (DashScope): qwen3.8-livetranslate-flash-realtime (Default)
-  - Google Gemini Live API: gemini-3.5-live-translate-preview
+  - Google Gemini Live API: gemini-3.5-live-translate-preview (Default)
+  - Alibaba Cloud Model Studio (DashScope): qwen3.8-livetranslate-flash-realtime
 """
 
 from __future__ import annotations
@@ -78,7 +78,8 @@ LOGS_DIR = BASE_DIR / "logs"
 ENV_FILE = BASE_DIR / ".env"
 LOGS_DIR.mkdir(exist_ok=True)
 
-DEFAULT_MODEL_ID = "qwen3.8-livetranslate-flash-realtime"
+DEFAULT_MODEL_ID = "gemini-3.5-live-translate-preview"
+DEFAULT_QWEN_MODEL_ID = "qwen3.8-livetranslate-flash-realtime"
 
 DEFAULT_SERMON_RULES_ZH_EN = """You are a professional interpreter for a Christian church sermon.
 
@@ -328,20 +329,9 @@ QWEN_TRANSPORT_MODES: list[dict[str, str]] = [
 ]
 
 MODELS: dict[str, dict[str, Any]] = {
-    "qwen3.8-livetranslate-flash-realtime": {
-        "id": "qwen3.8-livetranslate-flash-realtime",
-        "label": "Qwen3.8-LiveTranslate-flash-realtime (默认 · 阿里百炼同传)",
-        "provider": "dashscope",
-        "mode": "qwen_live_translate",
-        "audio_tokens_per_second": 12.5,
-        "input_usd_per_1m_tokens": 5.65,
-        "output_usd_per_1m_tokens": 22.61,
-        "base_usd_per_min": 0.0230,
-        "description": "阿里百炼新一代交错流式同传模型，平均延迟约 2.3 秒，12.5 tokens/秒，支持中文口音优化、实时音色复刻与自定义神学术语词典。",
-    },
     "gemini-3.5-live-translate-preview": {
         "id": "gemini-3.5-live-translate-preview",
-        "label": "Gemini 3.5 Live Translate (Google · 连续同传)",
+        "label": "Gemini 3.5 Live Translate (默认 · Google 连续同传)",
         "provider": "gemini",
         "mode": "live_translate",
         "audio_tokens_per_second": 25.0,
@@ -349,6 +339,17 @@ MODELS: dict[str, dict[str, Any]] = {
         "output_usd_per_1m_tokens": 21.00,
         "base_usd_per_min": 0.0368,
         "description": "Google 专用低延迟连续流式语音翻译模型，支持自定义自由文本口译规则。",
+    },
+    "qwen3.8-livetranslate-flash-realtime": {
+        "id": "qwen3.8-livetranslate-flash-realtime",
+        "label": "Qwen3.8-LiveTranslate-flash-realtime (阿里百炼同传)",
+        "provider": "dashscope",
+        "mode": "qwen_live_translate",
+        "audio_tokens_per_second": 12.5,
+        "input_usd_per_1m_tokens": 5.65,
+        "output_usd_per_1m_tokens": 22.61,
+        "base_usd_per_min": 0.0230,
+        "description": "阿里百炼新一代交错流式同传模型，平均延迟约 2.3 秒，12.5 tokens/秒，支持中文口音优化、实时音色复刻与自定义神学术语词典。",
     },
 }
 
@@ -526,7 +527,7 @@ def parse_glossary_phrases(*texts: str | None, max_terms: int = 900) -> dict[str
 def build_qwen_ws_url(
     region: str = "cn-beijing",
     workspace_id: str | None = None,
-    model_id: str = DEFAULT_MODEL_ID,
+    model_id: str = DEFAULT_QWEN_MODEL_ID,
 ) -> str:
     """Build the DashScope / Model Studio WebSocket URL for Qwen3.8-LiveTranslate."""
     reg_key = region if region in DASHSCOPE_REGIONS else "cn-beijing"
@@ -541,7 +542,7 @@ def build_qwen_ws_url(
 def build_qwen_webrtc_url(
     region: str = "cn-beijing",
     workspace_id: str | None = None,
-    model_id: str = DEFAULT_MODEL_ID,
+    model_id: str = DEFAULT_QWEN_MODEL_ID,
 ) -> str:
     """Build the Alibaba Cloud Model Studio WebRTC SDP exchange URL."""
     reg_key = region if region in DASHSCOPE_REGIONS else "cn-beijing"
@@ -3029,9 +3030,9 @@ async def api_qwen_webrtc_sdp(request: Request) -> JSONResponse:
     if not offer_sdp:
         return JSONResponse({"error": "缺少 WebRTC Offer SDP"}, status_code=400)
 
-    model_id = payload.get("model") or DEFAULT_MODEL_ID
+    model_id = payload.get("model") or DEFAULT_QWEN_MODEL_ID
     if model_id not in MODELS or MODELS[model_id]["provider"] != "dashscope":
-        model_id = DEFAULT_MODEL_ID
+        model_id = DEFAULT_QWEN_MODEL_ID
 
     direction = payload.get("direction") or "zh-en"
     if direction not in DIRECTIONS:
